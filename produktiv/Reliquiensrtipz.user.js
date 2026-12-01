@@ -2,6 +2,8 @@
 // @name         Reliquiensrtipz
 // @namespace    reliquiensrtipz
 // @version      3.6.0
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Reliquiensrtipz.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Reliquiensrtipz.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste, Sortier-String und Klick-Upgrade.
 // @match        https://*.die-staemme.de/game.php?village=*&screen=relic_*
 // @run-at       document-idle

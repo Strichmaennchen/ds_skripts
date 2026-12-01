@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Scheduler Flash
+// @version      1.0.0
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Scheduler%20Flash.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Scheduler%20Flash.user.js
 // @match        *://*.die-staemme.de/game.php?*&screen=place*&try=confirm
-// @match        *://*.tribalwars.co.uk/*&screen=place*&try=confirm
-// @match        *://*.tribals.it/*&screen=place*&try=confirm
-// @match        *://*.divokekmeny.cz/*&screen=place*&try=confirm
 // @grant        none
 // ==/UserScript==
 

@@ -2,6 +2,8 @@
 // @name         Karte: BB in Range Finder
 // @namespace    http://tampermonkey.net/
 // @version      1.0
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Karte_%20BB%20in%20Range%20Finder.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Karte_%20BB%20in%20Range%20Finder.user.js
 // @description  Findet Barbarendörfer unter Angabe von inner und outer Radius zu irgendeinem eigenen Dorf und prüft, ob diese schon im FA sind
 // @author       Strichmaennchen
 // @match        https://*.die-staemme.de/game.php?*screen=map*

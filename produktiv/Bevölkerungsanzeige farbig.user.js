@@ -1,6 +1,8 @@
 // ==UserScript==
 // @name         Bevölkerungsanzeige farbig
 // @version      2.0
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Bev%C3%B6lkerungsanzeige%20farbig.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Bev%C3%B6lkerungsanzeige%20farbig.user.js
 // @description  Zeigt freie Bevölkerung farbig an -> Funktioniert mit TKK Build Bot
 // @author       Strichmaennchen (ursprünglich c1aas, Zareko)
 // @match        https://*.die-staemme.de/game.php?*

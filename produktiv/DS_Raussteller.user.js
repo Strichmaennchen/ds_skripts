@@ -15,7 +15,8 @@
 // @include     https://*.die-staemme.de/game.php?*
 // @exclude     https://*.die-staemme.de/game.php?*subtype=supports*
 // @copyright   2016+, the stabel, git, gitnik
-// @downloadURL -
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS_Raussteller.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS_Raussteller.user.js
 // ==/UserScript==
 
 /*

@@ -1,6 +1,8 @@
 // ==UserScript==
 // @name         Smart Attack Organizer (refactored)
 // @version      1.4
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Smart%20Attack%20Organizer%20(refactored).user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Smart%20Attack%20Organizer%20(refactored).user.js
 // @author       Faze & Jay + refactor
 // @include      https://*.die-staemme.de/**&screen=overview
 // @include      https://*.die-staemme.de/**&mode=incomings*

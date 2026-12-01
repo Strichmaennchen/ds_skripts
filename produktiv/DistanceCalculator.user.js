@@ -3,6 +3,8 @@
 // @author       Strichmaennchen (ursprünglich LegendaryB)
 // @namespace    https://github.com/LegendaryB/tw-userscripts
 // @version      1.0
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DistanceCalculator.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DistanceCalculator.user.js
 // @include      https://de*.die-staemme.de/game.php*screen=map*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=die-staemme.de
 // @grant        none
