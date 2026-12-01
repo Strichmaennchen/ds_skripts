@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      3.0.11
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.js
+// @version      3.0.12
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
 // @description  Enables to filter through the DSU plan
 // @author       Strichmännchen

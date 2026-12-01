@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         DSU: Copy Arrival Time
-// @version      1.0.2
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.js
+// @version      1.0.3
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
 // @description  Copys arrival time of command to clipboard on send button click
 // @author       Strichmännchen
