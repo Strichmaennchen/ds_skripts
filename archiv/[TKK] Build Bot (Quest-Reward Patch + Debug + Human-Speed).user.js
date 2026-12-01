@@ -5,11 +5,118 @@
 // @author       TiKayKhan + Patch
 // @downloadURL  https://tikaykhan.net/tw/build.user.js
 // @include      https://*.die-staemme.de/game.php?*
-// @require      https://userscripts-mirror.org/scripts/source/107941.user.js
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // ==/UserScript==
+
+// Inlined from Super GM_setValue and GM_getValue.js (formerly @require 107941.user.js).
+var GM_SuperValue = new function () {
+    var JSON_MarkerStr = 'json_val: ';
+    var FunctionMarker = 'function_code: ';
+
+    function ReportError(msg) {
+        if (console && console.error)
+            console.log(msg);
+        else
+            throw new Error(msg);
+    }
+
+    if (typeof GM_setValue !== "function")
+        ReportError('This library requires Greasemonkey! GM_setValue is missing.');
+    if (typeof GM_getValue !== "function")
+        ReportError('This library requires Greasemonkey! GM_getValue is missing.');
+
+    this.set = function (varName, varValue) {
+        if (!varName) {
+            ReportError('Illegal varName sent to GM_SuperValue.set().');
+            return;
+        }
+        if (/[^\w _-]/.test(varName))
+            ReportError('Suspect, probably illegal, varName sent to GM_SuperValue.set().');
+
+        switch (typeof varValue) {
+            case 'undefined':
+                ReportError('Illegal varValue sent to GM_SuperValue.set().');
+                break;
+            case 'boolean':
+            case 'string':
+                GM_setValue(varName, varValue);
+                break;
+            case 'number':
+                if (varValue === parseInt(varValue) && Math.abs(varValue) < 2147483647) {
+                    GM_setValue(varName, varValue);
+                    break;
+                }
+            case 'object':
+                GM_setValue(varName, JSON_MarkerStr + JSON.stringify(varValue));
+                break;
+            case 'function':
+                GM_setValue(varName, FunctionMarker + varValue.toString());
+                break;
+            default:
+                ReportError('Unknown type in GM_SuperValue.set()!');
+                break;
+        }
+    };
+
+    this.get = function (varName, defaultValue) {
+        if (!varName) {
+            ReportError('Illegal varName sent to GM_SuperValue.get().');
+            return;
+        }
+        if (/[^\w _-]/.test(varName))
+            ReportError('Suspect, probably illegal, varName sent to GM_SuperValue.get().');
+
+        var varValue = GM_getValue(varName);
+        if (!varValue)
+            return defaultValue;
+
+        if (typeof varValue === "string") {
+            var match = varValue.match(new RegExp('^' + JSON_MarkerStr + '(.+)$'));
+            if (match && match.length > 1)
+                return JSON.parse(match[1]);
+
+            match = varValue.match(new RegExp('^' + FunctionMarker + '((?:.|\\n|\\r)+)$'));
+            if (match && match.length > 1)
+                return eval('(' + match[1] + ')');
+        }
+        return varValue;
+    };
+
+    this.runTestCases = function (bUseConsole) {
+        if (bUseConsole) {
+            this.testStorage = {};
+            var context = this;
+            this.oldSetFunc = (typeof GM_setValue === "function") ? GM_setValue : null;
+            this.oldGetFunc = (typeof GM_getValue === "function") ? GM_getValue : null;
+            GM_setValue = function (varName, varValue) { context.testStorage[varName] = varValue; };
+            GM_getValue = function (varName, defaultValue) {
+                var value = context.testStorage[varName];
+                return value || defaultValue;
+            };
+        }
+
+        var dataBefore = [null, true, 1, 1.1, -1.0, 2.0E9, 2.77E9, 2.0E-9, 0xA9, 'string',
+            [1, 2, 3], { a: 1, B: 2 }, function () { a = 7; }];
+        for (var J = 0; J <= dataBefore.length; J++)
+            this.set('Test item ' + J, dataBefore[J]);
+
+        var dataAfter = [];
+        for (var K = 0; K < dataBefore.length; K++)
+            dataAfter.push(this.get('Test item ' + K));
+
+        var bPass = dataBefore.toString() === dataAfter.toString();
+        if (bUseConsole) {
+            GM_setValue = this.oldSetFunc;
+            GM_getValue = this.oldGetFunc;
+        } else {
+            for (var L = 0; L < dataBefore.length; L++)
+                GM_deleteValue('Test item ' + L);
+        }
+        return bPass;
+    };
+};
 
 (function (root, $) {
     'use strict';
