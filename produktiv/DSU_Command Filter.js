@@ -1,10 +1,11 @@
 // ==UserScript==
-// @name         DSU - Globaler Angriffsfilter
-// @namespace    https://ds-ultimate.de/
-// @version      3.0.4
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
+// @name         DSU: Command Filter
+// @version      3.0.11
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
+// @description  Enables to filter through the DSU plan
+// @author       Strichmännchen
 // @grant        none
 // @run-at       document-start
 // ==/UserScript==
@@ -17,6 +18,7 @@
 
     const PAGE_SIZE = 200;
     const MAX_PAGES = 1000;
+    const PROGRESS_FALLBACK_TOTAL = 2000;
     const FILTER_DELAY = 200;
 
     const TOOLBAR_ID = 'tm-attack-filter-toolbar';
@@ -24,7 +26,6 @@
     const FILTERED_COUNT_ID = 'tm-filtered-count';
     const GLOBAL_SEARCH_ID = 'tm-global-search';
     const RESET_BUTTON_ID = 'tm-reset-filters';
-    const RELOAD_BUTTON_ID = 'tm-reload-data';
     const STYLE_ID = 'tm-attack-filter-style';
 
     const TEXT_FILTER_COLUMNS = new Set([
@@ -67,9 +68,11 @@
     let AJAX_URL = null;
     let ORIGINAL_PARAMS = null;
     let TOTAL_ATTACKS = 0;
+    let TOTAL_AVAILABLE_ATTACKS = 0;
 
     let refreshRunning = false;
     let toolbarObserver = null;
+    let liveSyncTimer = null;
 
 
     // ==================================================
@@ -184,8 +187,7 @@
                 outline: none;
             }
 
-            #${RESET_BUTTON_ID},
-            #${RELOAD_BUTTON_ID} {
+            #${RESET_BUTTON_ID} {
                 min-height: 32px;
 
                 padding: 5px 11px;
@@ -205,26 +207,6 @@
 
             #${RESET_BUTTON_ID} {
                 background: #fff;
-            }
-
-            /*
-             * Manueller Reload-Button:
-             * bewusst hellblau hinterlegt.
-             */
-            #${RELOAD_BUTTON_ID} {
-                background: #d9efff;
-                border-color: #9bcbed;
-                color: #1d4f73;
-            }
-
-            #${RELOAD_BUTTON_ID}:hover:not(:disabled) {
-                background: #c6e7ff;
-                border-color: #78b9e8;
-            }
-
-            #${RELOAD_BUTTON_ID}:disabled {
-                opacity: 0.6;
-                cursor: wait;
             }
 
             #${TOOLBAR_ID}.tm-loading {
@@ -316,9 +298,6 @@
             if (attempts >= 1200) {
                 window.clearInterval(timer);
 
-                console.error(
-                    '[Angriffsfilter] Tabelle für Toolbar nicht gefunden.'
-                );
             }
         }, 25);
     }
@@ -405,7 +384,7 @@
         loadedCount.className = 'tm-count';
 
         loadedCount.textContent =
-            'Lade alle Angriffe ...';
+            formatLoadingProgress(0);
 
 
         // --------------------------------------------------
@@ -480,8 +459,10 @@
         resetButton.type =
             'button';
 
+        // ASCII-only source literal prevents mojibake when the userscript is
+        // loaded through a browser/injection path with a wrong source encoding.
         resetButton.textContent =
-            'Alle Filter zurücksetzen';
+            'Alle Filter zur\u00fccksetzen';
 
         resetButton.disabled = true;
         resetButton.style.opacity = '0.55';
@@ -489,25 +470,6 @@
 
 
         // --------------------------------------------------
-        // Daten neu laden
-        // --------------------------------------------------
-
-        const reloadButton =
-              document.createElement('button');
-
-        reloadButton.id =
-            RELOAD_BUTTON_ID;
-
-        reloadButton.type =
-            'button';
-
-        reloadButton.textContent =
-            'Daten neu laden';
-
-        reloadButton.title =
-            'Aktuelle Angriffsdaten erneut vom Server laden';
-
-
         searchGroup.append(
             searchLabel,
             globalSearch
@@ -518,8 +480,7 @@
             filteredCount,
             spacer,
             searchGroup,
-            resetButton,
-            reloadButton
+            resetButton
         );
 
 
@@ -552,17 +513,6 @@
 
 
         // --------------------------------------------------
-        // Manueller Reload
-        // --------------------------------------------------
-
-        reloadButton.addEventListener(
-            'click',
-            () => {
-                refreshAttackPlan();
-            }
-        );
-
-
         return toolbar;
     }
 
@@ -571,8 +521,39 @@
     // TOOLBAR STATUS
     // ==================================================
 
+    function formatLoadingProgress(
+    loaded,
+     total = PROGRESS_FALLBACK_TOTAL
+    ) {
+        const safeLoaded =
+              Number.isFinite(loaded) ? loaded : 0;
+
+        const safeTotal =
+              Number.isFinite(total) && total > 0
+              ? Math.max(total, safeLoaded)
+              : Math.max(PROGRESS_FALLBACK_TOTAL, safeLoaded);
+
+        return `${safeLoaded.toLocaleString('de-DE')}/` +
+            `${safeTotal.toLocaleString('de-DE')} ` +
+            'Angriffen geladen';
+    }
+
+
+    function updateToolbarLoadingProgress(
+    loaded,
+     total
+    ) {
+        const loadedCount =
+              document.getElementById(LOADED_COUNT_ID);
+
+        if (loadedCount) {
+            loadedCount.textContent =
+                formatLoadingProgress(loaded, total);
+        }
+    }
+
     function setToolbarLoading(
-    message = 'Lade Angriffsplan neu ...'
+    message = formatLoadingProgress(0)
     ) {
         const toolbar =
               document.getElementById(TOOLBAR_ID);
@@ -582,9 +563,6 @@
 
         const filteredCount =
               document.getElementById(FILTERED_COUNT_ID);
-
-        const reloadButton =
-              document.getElementById(RELOAD_BUTTON_ID);
 
         toolbar?.classList.remove('tm-error');
         toolbar?.classList.add('tm-loading');
@@ -598,11 +576,6 @@
                 'Aktualisierung läuft ...';
         }
 
-        if (reloadButton) {
-            reloadButton.disabled = true;
-            reloadButton.textContent =
-                'Daten werden geladen ...';
-        }
     }
 
 
@@ -616,9 +589,6 @@
         const filteredCount =
               document.getElementById(FILTERED_COUNT_ID);
 
-        const reloadButton =
-              document.getElementById(RELOAD_BUTTON_ID);
-
         toolbar?.classList.remove('tm-loading');
         toolbar?.classList.add('tm-error');
 
@@ -631,17 +601,20 @@
                 'Aktualisierung fehlgeschlagen';
         }
 
-        if (reloadButton) {
-            reloadButton.disabled = false;
-            reloadButton.textContent =
-                'Daten neu laden';
-        }
     }
 
 
     function updateToolbarCounts() {
         if (!LOCAL_TABLE) {
             return;
+        }
+
+        const currentTotal =
+              LOCAL_TABLE.rows().count();
+
+        if (currentTotal !== TOTAL_ATTACKS) {
+            TOTAL_ATTACKS = currentTotal;
+            TOTAL_AVAILABLE_ATTACKS = currentTotal;
         }
 
         const toolbar =
@@ -656,9 +629,6 @@
         const resetButton =
               document.getElementById(RESET_BUTTON_ID);
 
-        const reloadButton =
-              document.getElementById(RELOAD_BUTTON_ID);
-
         const info =
               LOCAL_TABLE.page.info();
 
@@ -669,8 +639,10 @@
 
         if (loadedCount) {
             loadedCount.textContent =
-                `${TOTAL_ATTACKS.toLocaleString('de-DE')} ` +
-                `Angriffe geladen`;
+                formatLoadingProgress(
+                    TOTAL_ATTACKS,
+                    TOTAL_AVAILABLE_ATTACKS || TOTAL_ATTACKS
+                );
         }
 
         if (filteredCount) {
@@ -693,11 +665,6 @@
                 active ? 'pointer' : 'default';
         }
 
-        if (reloadButton) {
-            reloadButton.disabled = false;
-            reloadButton.textContent =
-                'Daten neu laden';
-        }
     }
 
 
@@ -796,10 +763,6 @@
                 });
 
             } catch (error) {
-                console.warn(
-                    '[Angriffsfilter] DataTables-State konnte nicht entfernt werden.',
-                    error
-                );
             }
         });
     }
@@ -849,10 +812,6 @@
             patchedSource ===
             originalSource
         ) {
-            console.error(
-                '[Angriffsfilter] table.row(...) wurde in edit() nicht gefunden.'
-            );
-
             return false;
         }
 
@@ -873,18 +832,9 @@
             window.edit =
                 patchedEdit;
 
-            console.log(
-                '[Angriffsfilter] edit() verwendet die aktuelle DataTable.'
-            );
-
             return true;
 
         } catch (error) {
-            console.error(
-                '[Angriffsfilter] edit() konnte nicht gepatcht werden.',
-                error
-            );
-
             return false;
         }
     }
@@ -912,9 +862,6 @@
                           timer
                       );
 
-                      console.error(
-                          '[Angriffsfilter] edit() konnte nicht gepatcht werden.'
-                      );
                   }
 
               }, 200);
@@ -925,7 +872,9 @@
     // DATEN MANUELL NEU LADEN
     // ==================================================
 
-    async function refreshAttackPlan() {
+    async function refreshAttackPlan(
+    silent = false
+    ) {
         if (
             refreshRunning ||
             !LOCAL_TABLE ||
@@ -937,9 +886,9 @@
 
         refreshRunning = true;
 
-        setToolbarLoading(
-            'Lade Angriffsplan neu ...'
-        );
+        if (!silent) {
+            setToolbarLoading();
+        }
 
         try {
             /*
@@ -1008,17 +957,7 @@
 
             updateToolbarCounts();
 
-            console.log(
-                `[Angriffsfilter] Daten manuell neu geladen: ` +
-                `${newRows.length} Angriffe.`
-            );
-
         } catch (error) {
-            console.error(
-                '[Angriffsfilter] Daten konnten nicht neu geladen werden.',
-                error
-            );
-
             setToolbarError(
                 `Fehler beim Laden: ${error.message}`
             );
@@ -1292,6 +1231,467 @@
             .replace(/\u00a0/g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
+    }
+
+
+    function installLiveActionBridge() {
+        if (!LOCAL_TABLE) {
+            return;
+        }
+
+        const localAjax =
+              LOCAL_TABLE.ajax;
+
+        if (
+            localAjax &&
+            typeof localAjax.reload ===
+            'function' &&
+            !localAjax.reload
+            .__tmLiveActionBridge
+        ) {
+            const originalReload =
+                  localAjax.reload;
+
+            const localReload =
+                  function (
+              callback,
+               resetPaging
+                  ) {
+                      LOCAL_TABLE.draw(
+                          resetPaging === false
+                          ? false
+                          : true
+                      );
+
+                      if (
+                          typeof callback ===
+                          'function'
+                      ) {
+                          callback(
+                              LOCAL_TABLE
+                          );
+                      }
+
+                      return LOCAL_TABLE;
+                  };
+
+            localReload
+                .__tmLiveActionBridge =
+                true;
+
+            localReload
+                .__tmOriginalReload =
+                originalReload;
+
+            localAjax.reload =
+                localReload;
+        }
+
+        if (
+            window.jQuery &&
+            !window.jQuery(document)
+            .data('tm-live-action-bridge')
+        ) {
+            window.jQuery(document)
+                .data(
+                    'tm-live-action-bridge',
+                    true
+                )
+                .on(
+                    'ajaxSuccess.tmAttackFilter',
+                    function (
+                event,
+                 xhr,
+                 settings,
+                 response
+                    ) {
+                        applyLiveActionResponse(
+                            settings,
+                            response
+                        );
+                    }
+                );
+        }
+
+        installAxiosActionBridge();
+
+        try {
+            if (
+                window.table &&
+                window.table !== LOCAL_TABLE
+            ) {
+                window.__tmOriginalAttackTable =
+                    window.table;
+            }
+
+            window.table = LOCAL_TABLE;
+        } catch (error) {
+            // Seitenvariable ist möglicherweise nicht beschreibbar.
+        }
+    }
+
+
+    function installAxiosActionBridge() {
+        const axios = window.axios;
+
+        if (
+            !axios ||
+            axios.__tmLiveActionBridge
+        ) {
+            return;
+        }
+
+        ['post', 'patch', 'delete']
+            .forEach(method => {
+            if (typeof axios[method] !== 'function') {
+                return;
+            }
+
+            const original =
+                  axios[method];
+
+            axios[method] =
+                function (...args) {
+                return original
+                    .apply(this, args)
+                    .then(response => {
+                        applyAxiosActionResponse(
+                            method,
+                            args,
+                            response
+                        );
+
+                        return response;
+                    });
+            };
+        });
+
+        axios.__tmLiveActionBridge = true;
+    }
+
+
+    function getAxiosActionSettings(
+    method,
+     args
+    ) {
+        const config =
+              args[1] || {};
+
+        return {
+            url: args[0],
+            type: method,
+            data: config?.data ?? config
+        };
+    }
+
+
+    function removeLocalRows(ids) {
+        if (!LOCAL_TABLE) {
+            return false;
+        }
+
+        let changed = false;
+
+        ids.forEach(id => {
+            const row =
+                  LOCAL_TABLE.row(
+                      `#${id}`
+                  );
+
+            if (row.length) {
+                row.remove();
+                changed = true;
+            }
+        });
+
+        if (changed) {
+            LOCAL_TABLE.draw(false);
+            applyIdsToCurrentRows();
+            updateToolbarCounts();
+        }
+
+        return changed;
+    }
+
+
+    function scheduleLiveServerSync() {
+        window.clearTimeout(
+            liveSyncTimer
+        );
+
+        liveSyncTimer =
+            window.setTimeout(() => {
+                refreshAttackPlan(true);
+            }, 250);
+    }
+
+
+    function applyAxiosActionResponse(
+    method,
+     args,
+     response
+    ) {
+        if (!LOCAL_TABLE) {
+            return;
+        }
+
+        const settings =
+              getAxiosActionSettings(
+                  method,
+                  args
+              );
+
+        const actionText =
+              getActionText(settings);
+
+        const url =
+              String(settings.url || '');
+
+        if (
+            method === 'delete' &&
+            /\/attackListItem\/\d+/.test(url)
+        ) {
+            const match =
+                  url.match(
+                      /\/attackListItem\/(\d+)/
+                  );
+
+            if (match) {
+                removeLocalRows(
+                    new Set([
+                        normalizeAttackId(
+                            match[1]
+                        )
+                    ])
+                );
+            }
+        } else if (
+            /massDestroy|destroyOutdated|destroySent|\/clear\//
+                .test(url)
+        ) {
+            if (/\/clear\//.test(url)) {
+                LOCAL_TABLE.clear().draw(false);
+                updateToolbarCounts();
+            } else {
+                const ids =
+                      getActionIds(settings);
+
+                if (ids.size) {
+                    removeLocalRows(ids);
+                }
+            }
+        }
+
+        const responseRows =
+              collectResponseRows(
+                  response?.data
+              );
+
+        if (responseRows.length) {
+            responseRows.forEach(rowData => {
+                prepareRowIds([rowData]);
+
+                const id =
+                      getAttackId(rowData);
+
+                if (!id) {
+                    return;
+                }
+
+                const row =
+                      LOCAL_TABLE.row(
+                          `#${id}`
+                      );
+
+                if (row.length) {
+                    row.data(rowData);
+                } else {
+                    LOCAL_TABLE.row.add(rowData);
+                }
+            });
+
+            LOCAL_TABLE.draw(false);
+            applyIdsToCurrentRows();
+            updateToolbarCounts();
+        }
+
+        if (
+            /attackListItem|multiedit|destroy|clear|sendattack|title\//i
+                .test(actionText)
+        ) {
+            scheduleLiveServerSync();
+        }
+    }
+
+
+    function getActionText(settings) {
+        return [
+            settings?.url,
+            settings?.type,
+            settings?.data
+        ]
+            .map(value => String(value ?? ''))
+            .join(' ')
+            .toLowerCase();
+    }
+
+
+    function getActionIds(settings) {
+        const values = [
+            settings?.url,
+            settings?.data
+        ]
+            .map(value => String(value ?? ''))
+            .join(' ');
+
+        const ids = new Set();
+
+        const configuredIds =
+              settings?.data?.ids;
+
+        if (Array.isArray(configuredIds)) {
+            configuredIds.forEach(value => {
+                const id =
+                      normalizeAttackId(value);
+
+                if (id) {
+                    ids.add(id);
+                }
+            });
+        }
+
+        const patterns = [
+            /(?:sendattack|edit|destroy|delete|remove|update)\s*\(\s*["']?(\d+)/gi,
+            /(?:attack[_-]?id|attackId|id)\s*[=:]\s*["']?(\d+)/gi
+        ];
+
+        patterns.forEach(pattern => {
+            let match;
+
+            while ((match = pattern.exec(values))) {
+                const id =
+                      normalizeAttackId(match[1]);
+
+                if (id) {
+                    ids.add(id);
+                }
+            }
+        });
+
+        return ids;
+    }
+
+
+    function collectResponseRows(response) {
+        const candidates = [
+            response?.data,
+            response?.row,
+            response?.attack,
+            response?.attackData,
+            response?.attacks
+        ];
+
+        const rows = [];
+
+        candidates.forEach(candidate => {
+            if (Array.isArray(candidate)) {
+                rows.push(...candidate);
+            } else if (
+                candidate &&
+                typeof candidate === 'object'
+            ) {
+                rows.push(candidate);
+            }
+        });
+
+        return rows.filter(isLikelyAttackRow);
+    }
+
+
+    function isLikelyAttackRow(row) {
+        if (!row || typeof row !== 'object' || !getAttackId(row)) {
+            return false;
+        }
+
+        // Axios/jQuery responses also contain objects such as {id, message}
+        // or {success}.  They are not DataTables rows and must not be passed
+        // to row.data(), otherwise DataTables can throw while creating an
+        // attack.  A real attack row contains the list id and row fields.
+        return Boolean(
+            row.attack_list_id ||
+            row.DT_RowId && (
+                row.start_village_id ||
+                row.target_village_id ||
+                row.arrival_time ||
+                row.send_time
+            )
+        );
+    }
+
+
+    function applyLiveActionResponse(
+    settings,
+     response
+    ) {
+        if (!LOCAL_TABLE) {
+            return;
+        }
+
+        const actionText =
+              getActionText(settings);
+
+        const isDeleteAction =
+              /destroy|delete|remove/.test(
+                  actionText
+              );
+
+        let changed = false;
+
+        if (isDeleteAction) {
+            getActionIds(settings)
+                .forEach(id => {
+                    const row =
+                          LOCAL_TABLE.row(
+                              `#${id}`
+                          );
+
+                    if (row.length) {
+                        row.remove();
+                        changed = true;
+                    }
+                });
+        }
+
+        collectResponseRows(response)
+            .forEach(rowData => {
+                prepareRowIds([rowData]);
+
+                const id =
+                      getAttackId(rowData);
+
+                if (!id) {
+                    return;
+                }
+
+                const existing =
+                      LOCAL_TABLE.row(
+                          `#${id}`
+                      );
+
+                if (existing.length) {
+                    existing.data(rowData);
+                } else {
+                    LOCAL_TABLE.row.add(rowData);
+                }
+
+                changed = true;
+            });
+
+        if (changed) {
+            LOCAL_TABLE.draw(false);
+            applyIdsToCurrentRows();
+            updateToolbarCounts();
+        }
     }
 
 
@@ -1695,10 +2095,6 @@
             !configuration ||
             !configuration.selector
         ) {
-            console.warn(
-                '[Angriffsfilter] Ungültige Dropdown-Konfiguration.'
-            );
-
             return null;
         }
 
@@ -1720,11 +2116,6 @@
               sources[0];
 
         if (!source) {
-            console.warn(
-                '[Angriffsfilter] Quelldropdown nicht gefunden:',
-                configuration.selector
-            );
-
             return null;
         }
 
@@ -1887,6 +2278,8 @@
     ) {
         const allRows = [];
 
+        TOTAL_AVAILABLE_ATTACKS = 0;
+
         let start = 0;
 
         let draw =
@@ -1956,15 +2349,9 @@
                     reportedTotal;
             }
 
-            console.log(
-                `[Angriffsfilter] Seite ${page}: ` +
-                `${allRows.length}` +
-                (
-                    totalRecords !==
-                    null
-                    ? ` / ${totalRecords}`
-                        : ''
-                )
+            updateToolbarLoadingProgress(
+                allRows.length,
+                totalRecords
             );
 
             if (!rows.length) {
@@ -2001,6 +2388,9 @@
                 `${totalRecords} Angriffen geladen.`
             );
         }
+
+        TOTAL_AVAILABLE_ATTACKS =
+            totalRecords || allRows.length;
 
         return allRows;
     }
@@ -2401,6 +2791,39 @@
     }
 
 
+    function preserveNativeHeaderControls(tableElement) {
+        const layoutEnd =
+              tableElement
+            ?.closest(TABLE_WRAPPER_SELECTOR)
+            ?.querySelector('.dt-layout-end');
+
+        if (layoutEnd) {
+            // DataTables.destroy() removes the wrapper. Detach the original
+            // DS-Ultimate controls first so sound, timer and audio settings
+            // survive the local table replacement.
+            layoutEnd.remove();
+        }
+
+        return layoutEnd;
+    }
+
+
+    function restoreNativeHeaderControls(tableElement, layoutEnd) {
+        if (!layoutEnd) {
+            return;
+        }
+
+        const currentLayoutEnd =
+              tableElement
+            ?.closest(TABLE_WRAPPER_SELECTOR)
+            ?.querySelector('.dt-layout-end');
+
+        if (currentLayoutEnd) {
+            currentLayoutEnd.replaceWith(layoutEnd);
+        }
+    }
+
+
     // ==================================================
     // INITIALISIERUNG
     // ==================================================
@@ -2434,9 +2857,7 @@
             .tmGlobalFilter =
             'loading';
 
-        setToolbarLoading(
-            'Lade alle Angriffe ...'
-        );
+        setToolbarLoading();
 
         const $table =
               jQuery(
@@ -2598,6 +3019,11 @@
                 ]
             ];
 
+            const nativeHeaderControls =
+                  preserveNativeHeaderControls(
+                      tableElement
+                  );
+
             originalTable.destroy();
 
             $table
@@ -2605,9 +3031,16 @@
                 .empty();
 
             LOCAL_TABLE =
-                $table.DataTable(
+                  $table.DataTable(
                 options
             );
+
+            restoreNativeHeaderControls(
+                tableElement,
+                nativeHeaderControls
+            );
+
+            installLiveActionBridge();
 
             /*
              * DataTables kann den Wrapper neu aufgebaut haben.
@@ -2653,18 +3086,7 @@
 
             updateToolbarCounts();
 
-            console.log(
-                `[Angriffsfilter] Version 3.0.4 aktiv: ` +
-                `${TOTAL_ATTACKS} Angriffe, ` +
-                `Seitengröße ${PAGE_SIZE}.`
-            );
-
         } catch (error) {
-            console.error(
-                '[Angriffsfilter]',
-                error
-            );
-
             tableElement
                 .dataset
                 .tmGlobalFilter =

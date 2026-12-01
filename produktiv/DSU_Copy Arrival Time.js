@@ -1,12 +1,13 @@
 // ==UserScript==
-// @name         DSU - AttackPlanner - Copy Arrival Time on Click
-// @namespace    http://tampermonkey.net/
-// @version      1.0.1
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20AttackPlanner%20-%20Copy%20Arrival%20Time%20on%20Click.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20AttackPlanner%20-%20Copy%20Arrival%20Time%20on%20Click.user.js
-// @description  Kopiert beim Klick auf den Abschicken-Button die Ankunftszeit (HH:MM:SS) in die Zwischenablage
+// @name         DSU: Copy Arrival Time
+// @version      1.0.2
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
+// @description  Copys arrival time of command to clipboard on send button click
+// @author       Strichmännchen
 // @grant        none
+// @run-at       document-end
 // ==/UserScript==
 
 (function () {

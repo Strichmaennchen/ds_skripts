@@ -47,6 +47,20 @@ klein, nachvollziehbar und auf das betroffene Script begrenzt bleiben.
 - Bei nicht eindeutig reproduzierbaren Spielabläufen die Unsicherheit dokumentieren, statt Verhalten zu erraten.
 - Im Abschluss kurz angeben, welche Dateien geändert und welche Prüfungen ausgeführt wurden.
 
+## Integrierter Browser
+
+- Der integrierte Browser ist fuer Tests immer auf Deutsch zu verwenden: deutsche
+  Sprache/Locale und eine deutschsprachige Seitenoberflaeche sicherstellen.
+- Wenn ein integrierter Browser-Tab mit der relevanten Seite geteilt ist, sollen die fuer
+  den Test relevanten Userscripts automatisch in diesen Tab injiziert werden.
+- Standardmaessig ist das passende Script aus `produktiv/` zu injizieren. Wenn mehrere Scripts
+  fuer die Seite relevant sind oder der Nutzer dies verlangt, koennen zusaetzlich alle passenden
+  Scripts aus `produktiv/` und `oeffentlich/` injiziert werden.
+- Die Injektion dient nur dem Testen im integrierten Browser und aendert keine Scriptdateien.
+  Scripts aus `oeffentlich/` duerfen dadurch nicht bearbeitet werden.
+- Nach einem Seitenneuladen muss die Injektion erneut ausgefuehrt werden, sofern kein
+  persistenter Userscript-Mechanismus im Browser vorhanden ist.
+
 ## Baseline-Erweiterungen
 
 Projekt- oder Nutzeranforderungen können unterhalb dieses Abschnitts ergänzt werden. Spezifischere
