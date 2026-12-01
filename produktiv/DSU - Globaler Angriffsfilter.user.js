@@ -1252,23 +1252,31 @@
 
 
     function getHeaderTitle(header) {
-        return (
-            header
-            ?.querySelector(
-                '.dt-column-title'
-            )
-            ?.textContent
-            ?.replace(
-                /\u00a0/g,
-                ' '
-            )
-            ?.replace(
-                /\s+/g,
-                ' '
-            )
-            ?.trim() ||
-            ''
-        );
+        if (!header) {
+            return '';
+        }
+
+        /*
+         * DataTables 2 legt den Titel normalerweise in
+         * .dt-column-title ab. Je nach DataTables-Version bzw.
+         * Browser kann dieser Wrapper jedoch fehlen. Dann liefert
+         * querySelector(...).textContent einfach keinen Titel und
+         * addColumnFilters() erzeugt folglich keine Filterfelder.
+         */
+        const titleElement =
+            header.querySelector('.dt-column-title');
+
+        const rawTitle =
+            titleElement?.textContent ||
+            header.getAttribute('data-title') ||
+            header.getAttribute('aria-label') ||
+            header.textContent ||
+            '';
+
+        return rawTitle
+            .replace(/\u00a0/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
     }
 
 
