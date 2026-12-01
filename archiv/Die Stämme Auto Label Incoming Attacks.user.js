@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Die Stämme Auto Label Incoming Attacks
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.0.0
 // @description  Automatically labels incoming attacks on die-staemme.de
 // @author       ricardofauch
 // @match        https://*.die-staemme.de/game.php?screen=overview_villages&mode=incomings*

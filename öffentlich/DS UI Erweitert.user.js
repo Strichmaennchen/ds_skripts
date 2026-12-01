@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DS UI Erweitert
-// @version      3.0
+// @version      3.0.0
 // @description  A minimal aproach to improve TW by displaying summed info of a page and adding filters
 // @author       suilenroc, Get Drunk, ruingvar
 // @include      https://*.die-staemme.de/game.php?*screen=place*

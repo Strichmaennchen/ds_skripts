@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TW Line Drawer
 // @namespace    *
-// @version      1.2
+// @version      1.2.0
 // @description  *
 // @author       Browndy
 // @match        https://*.die-staemme.de/game.php?*screen=map*

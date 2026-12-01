@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Produktion zusammenzählen
-// @version     1.1
+// @version     1.1.0
 // @description Rechnet die Produktion der Minen zusammen
 // @author      Osse, Imdra
 // @match       https://*.die-staemme.de/game.php?*screen=overview_villages*

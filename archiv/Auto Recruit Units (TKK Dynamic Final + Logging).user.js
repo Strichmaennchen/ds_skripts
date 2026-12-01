@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Recruit Units (TKK Dynamic Final + Logging)
 // @namespace    http://tampermonkey.net/
-// @version      3.1
+// @version      3.1.0
 // @description  Dynamische Rekrutierung mit UI, Start/Stop, persistenter Konfiguration, Intervallberechnung und erweitertem Logging.
 // @match        https://*.die-staemme.de/game.php?*screen=train*
 // @grant        none

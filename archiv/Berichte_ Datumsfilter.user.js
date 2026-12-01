@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Berichte: Datumsfilter
-// @version      1.0
+// @version      1.0.0
 // @description  Markiert Berichte anhand ihres Datums
 // @author       Strichmaennchen
 // @match        https://*.die-staemme.de/*screen=report*

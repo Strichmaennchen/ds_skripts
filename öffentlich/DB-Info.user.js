@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name            DB-Info
-// @version         1.4
+// @version         1.4.0
 // @description     Displays DB information if available
 // @author          mkich, suilenroc, SxR, Osse, Knueppel-Kutte
 // @include      https://*.die-staemme.de/game.php?*screen=info_village*

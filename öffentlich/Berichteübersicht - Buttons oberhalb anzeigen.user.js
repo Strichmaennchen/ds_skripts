@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Berichteübersicht - Buttons oberhalb anzeigen
-// @version		1.0
+// @version		1.0.0
 // @description Zeigt die Buttons, die unterhalb der Berichteübersicht sind, auch oberhalb an.
 // @author		Jummox
 // @match		https://*.die-staemme.de/game.php?*screen=report*

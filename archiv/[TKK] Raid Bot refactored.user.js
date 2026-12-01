@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [TKK] Raid Bot refactored
-// @version      1.0
+// @version      1.0.0
 // @author       Strichmaennchen (ursprünglich TiKayKhan)
 // @description  Tribal Wars - Raid Bot
 // @include      https://*.die-staemme.de/game.php?*screen=place&mode=scavenge*

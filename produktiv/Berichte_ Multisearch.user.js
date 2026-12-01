@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Berichte: Multisearch
-// @version      1.0
+// @version      1.0.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Berichte_%20Multisearch.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Berichte_%20Multisearch.user.js
 // @description  Markiert Berichte, die einen der Suchbegriffe enthalten

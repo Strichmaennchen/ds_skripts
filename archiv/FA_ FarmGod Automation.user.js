@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FA: FarmGod Automation
 // @namespace    https://tampermonkey.net/
-// @version      1.0
+// @version      1.0.0
 // @description  Automatisiert FarmGod, stoppt bei Bot Detection
 // @match        *.die-staemme.de/game.php*screen=am_farm*
 // ==/UserScript==

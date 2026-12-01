@@ -2,7 +2,7 @@
 // @name        	CustomMap
 // @description 	Ergaenzt modifizierte  die Karte
 // @author      	suilenroc
-// @version     	3.1
+// @version     	3.1.0
 // @match     		https://*.die-staemme.de/game.php?*screen=map*
 // ==/UserScript==
 

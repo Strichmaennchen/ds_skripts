@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FA: Result Parser
 // @namespace    https://die-staemme.de/
-// @version      1.0
+// @version      1.0.0
 // @description  Kategorisiert die Einträge im FA nach grün, gelb, rot und blau und gibt die jeweiligen Koordinaten zurück
 // @match        *.die-staemme.de/game.php*screen=am_farm*
 // @grant        none

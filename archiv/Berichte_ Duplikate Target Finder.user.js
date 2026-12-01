@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Berichte: Duplikate Target Finder
-// @version      1.0
+// @version      1.0.0
 // @description  Markiert alle Berichte auf ein Zielforf bis auf den neusten
 // @author       Strichmaennchen
 // @match        https://*.die-staemme.de/*screen=report*

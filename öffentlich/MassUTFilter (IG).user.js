@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MassUTFilter (IG)
-// @version      1.0
+// @version      1.0.0
 // @description  Fuegt eine Filter auf der MassenUT Seite hinzu
 // @author       Osse,TheHebel97
 // @match        https://*.die-staemme.de/game.php*screen=place*mode=call*

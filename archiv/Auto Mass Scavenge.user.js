@@ -2,7 +2,7 @@
 // @name         Auto Mass Scavenge
 // @author       Im Kumin
 // @icon         https://thumbs.gfycat.com/WanFamiliarBoilweevil.webp
-// @version      1.1
+// @version      1.1.0
 // @match        https://*/game.php?*mode=scavenge_mass*
 // ==/UserScript==
 

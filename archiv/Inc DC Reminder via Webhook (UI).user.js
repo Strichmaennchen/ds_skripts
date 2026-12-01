@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Inc DC Reminder via Webhook (UI)
 // @namespace    http://tampermonkey.net/
-// @version      2.6
+// @version      2.6.0
 // @description  Sendet Discord-Nachricht bei Inc-Erhöhung über Wehhook
 // @author       Marcel Wollbaum
 // @match https://*.die-staemme.de/*

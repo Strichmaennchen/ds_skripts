@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Automatische SD Tabelle
 // @namespace    https://dein-skript.de/
-// @version      1.0
+// @version      1.0.0
 // @description  Ließt die Koordinaten in der Tabelle aus und matcht defenses im Dorf bzw. unterwegs, um dynamisch zu ermitteln, wie viel SD noch gebraucht wird
 // @author       Strichmaennchen
 // @match        https://*.die-staemme.de/game.php?*&screen=forum&screenmode=view_thread*&action=edit_post*

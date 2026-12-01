@@ -1,7 +1,7 @@
 //==UserScript==
 // @name            Dorfnotiz-Vorlagen
 // @namespace       http://tampermonkey.net/
-// @version         1.1
+// @version         1.1.0
 // @description     Dorfnotizen einfacher gemacht oder so
 // @author          ners, TheHebel97
 // @match           https://*.die-staemme.de/*&screen=info_village*

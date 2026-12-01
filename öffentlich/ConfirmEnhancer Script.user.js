@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ConfirmEnhancer Script
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.0.0
 // @description  Load and execute ConfirmEnhancer script from an external source
 // @author       You
 // @match        https://*.die-staemme.de/game.php?*&screen=place&try=confirm

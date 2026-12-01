@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Berichte: BarbFormer
-// @version      1.0
+// @version      1.0.0
 // @description  Ließt Berichte aus, checkt die Spy Daten und erstellt RAM und KATTA Incs im WB Format
 // @author       Strichmaennchen
 // @match        https://*.die-staemme.de/*screen=report*

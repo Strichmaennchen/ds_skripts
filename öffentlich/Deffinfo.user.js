@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name			Deffinfo
 // @author			Boggler, Skype: boggler2306, updated: eragon2496
-// @version			3.0
+// @version			3.0.0
 // @description		Zählt auf der Seite >Truppen-Verteidigung< die Unterstützungen jedes Spielers zusammen und bietet eine Funktion um diese zu exportieren und die Truppen Spielerweise zurückzuschicken. Fasst auf der Seite >Truppen-Unterstützungen< die Truppen ausserhalb Dörfer- und Spielerweise zusammen (auch hier kann man die Infos exportieren und Spieler/Dörferweise Truppen abziehen) und zeigt auf den Seiten >Übersicht-Truppen-Im Dorf<, >Versammlungsplatz-Truppen< und in der Dorfansicht an, wieviele "Deffs" im Dorf sind. Deffs berechnen sich anhand der Kampfkraft einer definierten Deff welche man in den >Einstellungen< definieren kann.
 // @include			https://de*.die-staemme.de/game.php*screen=settings*
 // @include			https://de*.die-staemme.de/game.php*mode=units*

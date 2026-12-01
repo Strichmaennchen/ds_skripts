@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stämme – Auto-MassRecruit mit dynamischem Threshold und konfigurierbarem Intervall
 // @namespace    http://tampermonkey.net/
-// @version      1.9
+// @version      1.9.0
 // @description  Massenrekrutierung automatisiert (Die Stämme)
 // @author       Marcel Wollbaum
 // @match        https://*.die-staemme.de/game.php*screen=train&mode=mass*
