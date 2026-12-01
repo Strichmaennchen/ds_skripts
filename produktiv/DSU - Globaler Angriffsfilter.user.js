@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DSU - Globaler Angriffsfilter
 // @namespace    https://ds-ultimate.de/
-// @version      3.0
+// @version      3.0.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*

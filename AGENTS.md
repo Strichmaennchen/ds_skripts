@@ -31,6 +31,8 @@ klein, nachvollziehbar und auf das betroffene Script begrenzt bleiben.
 - Leerzeichen und Sonderzeichen im Dateinamen müssen URL-kodiert werden.
 - Fehlt `@version`, ist `1.0.0` zu ergänzen. Bestehende Versionsnummern dürfen nur bei einer
   inhaltlichen Veröffentlichung erhöht werden.
+- Vor jedem Commit eines geänderten Userscripts muss dessen `@version` erhöht werden. Eine
+  Änderung darf nicht ohne passende Versionsanpassung committed werden.
 - Bei jeder veröffentlichten Änderung muss die Versionsnummer erhöht und der Commit nach `main`
   gepusht werden, damit Tampermonkey die neue Version automatisch erkennen kann.
 
