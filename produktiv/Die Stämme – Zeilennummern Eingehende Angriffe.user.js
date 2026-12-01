@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Die Stämme – Zeilennummern Eingehende Angriffe
 // @namespace    http://tampermonkey.net/
-// @version      4.0.0
+// @version      4.0.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Die%20St%C3%A4mme%20%E2%80%93%20Zeilennummern%20Eingehende%20Angriffe.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Die%20St%C3%A4mme%20%E2%80%93%20Zeilennummern%20Eingehende%20Angriffe.user.js
 // @description  Nummeriert nur Angriffszeilen (attack.webp), Unterstützungen (support.webp) werden übersprungen

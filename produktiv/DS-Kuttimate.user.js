@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DS-Kuttimate
-// @version      1.0.0
+// @version      1.0.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS-Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS-Kuttimate.user.js
 // @description  A userscript to enhance the DS Ultimate attack planner with features like ignoring certain tribes, custom pagination, and sound notifications.

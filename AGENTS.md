@@ -18,6 +18,8 @@ klein, nachvollziehbar und auf das betroffene Script begrenzt bleiben.
 - Keine Zugangsdaten, Tokens, Webhook-URLs oder sonstige Geheimnisse in Scripts oder Commits speichern.
 - Externe Quellen und `@require`-Abhängigkeiten nicht ungefragt ersetzen, einbetten oder aktualisieren.
 - Bei Scripts aus `öffentlich/` den extern geladenen Quellcode nicht lokal duplizieren; Änderungen gehören an die Quelle oder müssen ausdrücklich beauftragt werden.
+- Scripts aus `öffentlich/` dürfen nur bei einem ausdrücklichen Auftrag angepasst werden. Die
+  reguläre Arbeit beschränkt sich auf Scripts in `produktiv/`.
 - Dateinamen und bestehende Ordnerstruktur beibehalten, sofern keine Umorganisation verlangt wird.
 - Nach Änderungen mindestens eine Syntaxprüfung durchführen und den Git-Status kontrollieren.
 - Keine Änderungen an anderen Scripts vornehmen, nur weil sie ähnlich aussehen.
