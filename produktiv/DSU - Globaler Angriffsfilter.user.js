@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DSU - Globaler Angriffsfilter
 // @namespace    https://ds-ultimate.de/
-// @version      3.0.2
+// @version      3.0.3
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -29,12 +29,19 @@
 
     const TEXT_FILTER_COLUMNS = new Set([
         'Start village',
+        'Startdorf',
         'Attacker',
+        'Angreifer',
         'Target village',
+        'Zieldorf',
         'Defender',
+        'Verteidiger',
         'Send time',
+        'Abschickzeit',
         'Arrival time',
-        'Countdown'
+        'Ankunftszeit',
+        'Countdown',
+        'Restzeit'
     ]);
 
     const DROPDOWN_FILTER_COLUMNS = {
@@ -42,7 +49,15 @@
             selector: 'select[name="slowest_unit"]',
             emptyLabel: 'Alle Einheiten'
         },
+        Einheit: {
+            selector: 'select[name="slowest_unit"]',
+            emptyLabel: 'Alle Einheiten'
+        },
         Type: {
+            selector: 'select[name="type"]',
+            emptyLabel: 'Alle Typen'
+        },
+        Typ: {
             selector: 'select[name="type"]',
             emptyLabel: 'Alle Typen'
         }
