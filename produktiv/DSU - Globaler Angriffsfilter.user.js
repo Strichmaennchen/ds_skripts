@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DSU - Globaler Angriffsfilter
 // @namespace    https://ds-ultimate.de/
-// @version      3.0.3
+// @version      3.0.4
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU%20-%20Globaler%20Angriffsfilter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -1468,7 +1468,14 @@
             const attackId =
                   getAttackId(rowData);
 
-            if (!attackId) {
+            if (
+                !attackId ||
+                (
+                    typeof rowData !==
+                    'object' ||
+                    rowData === null
+                )
+            ) {
                 return;
             }
 
@@ -1684,6 +1691,17 @@
     function createDropdownFromSource(
     configuration
     ) {
+        if (
+            !configuration ||
+            !configuration.selector
+        ) {
+            console.warn(
+                '[Angriffsfilter] Ungültige Dropdown-Konfiguration.'
+            );
+
+            return null;
+        }
+
         const sources =
               Array.from(
                   document
@@ -1930,7 +1948,9 @@
             if (
                 Number.isFinite(
                     reportedTotal
-                )
+                ) &&
+                reportedTotal >=
+                allRows.length
             ) {
                 totalRecords =
                     reportedTotal;
@@ -2634,7 +2654,7 @@
             updateToolbarCounts();
 
             console.log(
-                `[Angriffsfilter] Version 3.0 aktiv: ` +
+                `[Angriffsfilter] Version 3.0.4 aktiv: ` +
                 `${TOTAL_ATTACKS} Angriffe, ` +
                 `Seitengröße ${PAGE_SIZE}.`
             );
