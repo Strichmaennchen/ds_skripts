@@ -1,0 +1,2634 @@
+// ==UserScript==
+// @name         DSU - Globaler Angriffsfilter
+// @namespace    https://ds-ultimate.de/
+// @version      3.0
+// @match        https://ds-ultimate.de/tools/attackPlanner/*
+// @grant        none
+// @run-at       document-start
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const TABLE_SELECTOR = '#data1';
+    const TABLE_WRAPPER_SELECTOR = '#data1_wrapper';
+
+    const PAGE_SIZE = 200;
+    const MAX_PAGES = 1000;
+    const FILTER_DELAY = 200;
+
+    const TOOLBAR_ID = 'tm-attack-filter-toolbar';
+    const LOADED_COUNT_ID = 'tm-loaded-count';
+    const FILTERED_COUNT_ID = 'tm-filtered-count';
+    const GLOBAL_SEARCH_ID = 'tm-global-search';
+    const RESET_BUTTON_ID = 'tm-reset-filters';
+    const RELOAD_BUTTON_ID = 'tm-reload-data';
+    const STYLE_ID = 'tm-attack-filter-style';
+
+    const TEXT_FILTER_COLUMNS = new Set([
+        'Start village',
+        'Attacker',
+        'Target village',
+        'Defender',
+        'Send time',
+        'Arrival time',
+        'Countdown'
+    ]);
+
+    const DROPDOWN_FILTER_COLUMNS = {
+        Unit: {
+            selector: 'select[name="slowest_unit"]',
+            emptyLabel: 'Alle Einheiten'
+        },
+        Type: {
+            selector: 'select[name="type"]',
+            emptyLabel: 'Alle Typen'
+        }
+    };
+
+    let LOCAL_TABLE = null;
+    let AJAX_URL = null;
+    let ORIGINAL_PARAMS = null;
+    let TOTAL_ATTACKS = 0;
+
+    let refreshRunning = false;
+    let toolbarObserver = null;
+
+
+    // ==================================================
+    // START
+    // ==================================================
+
+    installStyles();
+    cleanDataTablesStorage();
+    startToolbarReservation();
+    installEditPatchWithRetry();
+    waitForTable();
+
+
+    // ==================================================
+    // CSS
+    // ==================================================
+
+    function installStyles() {
+        if (document.getElementById(STYLE_ID)) {
+            return;
+        }
+
+        const style = document.createElement('style');
+
+        style.id = STYLE_ID;
+
+        style.textContent = `
+            /*
+             * Native DataTables-Suche ausblenden.
+             * Unsere globale Suche übernimmt diese Funktion.
+             */
+            ${TABLE_WRAPPER_SELECTOR} .dt-search,
+            ${TABLE_WRAPPER_SELECTOR} .dataTables_filter {
+                display: none !important;
+            }
+
+            #${TOOLBAR_ID} {
+                min-height: 54px;
+                box-sizing: border-box;
+
+                display: flex;
+                align-items: center;
+                flex-wrap: wrap;
+
+                gap: 12px;
+
+                width: 100%;
+
+                padding: 9px 12px;
+                margin: 8px 0;
+
+                border: 1px solid rgba(120, 120, 120, 0.35);
+                border-radius: 4px;
+
+                background: rgba(245, 247, 250, 0.90);
+
+                color: #263445;
+                font-size: 13px;
+            }
+
+            #${TOOLBAR_ID} .tm-count {
+                display: inline-flex;
+                align-items: center;
+
+                min-height: 32px;
+
+                white-space: nowrap;
+            }
+
+            #${LOADED_COUNT_ID} {
+                min-width: 135px;
+                font-weight: 600;
+            }
+
+            #${FILTERED_COUNT_ID} {
+                min-width: 145px;
+            }
+
+            #${TOOLBAR_ID} .tm-toolbar-spacer {
+                flex: 1 1 40px;
+                min-width: 20px;
+            }
+
+            #${TOOLBAR_ID} .tm-global-search-group {
+                display: inline-flex;
+                align-items: center;
+
+                gap: 7px;
+
+                margin: 0;
+
+                white-space: nowrap;
+            }
+
+            #${GLOBAL_SEARCH_ID} {
+                width: min(280px, 42vw);
+                min-width: 150px;
+                height: 32px;
+
+                box-sizing: border-box;
+
+                padding: 5px 9px;
+
+                border: 1px solid #b8c2ce;
+                border-radius: 4px;
+
+                background: #fff;
+                color: #263445;
+
+                font-size: 13px;
+
+                outline: none;
+            }
+
+            #${RESET_BUTTON_ID},
+            #${RELOAD_BUTTON_ID} {
+                min-height: 32px;
+
+                padding: 5px 11px;
+
+                border: 1px solid #aeb8c4;
+                border-radius: 4px;
+
+                color: #2f3e50;
+
+                font-size: 13px;
+                font-weight: 600;
+
+                cursor: pointer;
+
+                white-space: nowrap;
+            }
+
+            #${RESET_BUTTON_ID} {
+                background: #fff;
+            }
+
+            /*
+             * Manueller Reload-Button:
+             * bewusst hellblau hinterlegt.
+             */
+            #${RELOAD_BUTTON_ID} {
+                background: #d9efff;
+                border-color: #9bcbed;
+                color: #1d4f73;
+            }
+
+            #${RELOAD_BUTTON_ID}:hover:not(:disabled) {
+                background: #c6e7ff;
+                border-color: #78b9e8;
+            }
+
+            #${RELOAD_BUTTON_ID}:disabled {
+                opacity: 0.6;
+                cursor: wait;
+            }
+
+            #${TOOLBAR_ID}.tm-loading {
+                border-color: #4385d5;
+                background: rgba(225, 238, 252, 0.94);
+            }
+
+            #${TOOLBAR_ID}.tm-error {
+                border-color: #dc3545;
+                background: rgba(248, 215, 218, 0.94);
+            }
+
+            .tm-filter-row th {
+                padding: 5px 3px !important;
+
+                background: rgba(242, 245, 248, 0.92);
+
+                vertical-align: middle !important;
+            }
+
+            .tm-column-filter {
+                width: 100%;
+                min-width: 65px;
+                max-width: 190px;
+                height: 30px;
+
+                box-sizing: border-box;
+
+                padding: 4px 7px;
+
+                border: 1px solid #b8c2ce;
+                border-radius: 4px;
+
+                background: #fff;
+                color: #263445;
+
+                font-size: 12px;
+
+                outline: none;
+            }
+
+            @media (max-width: 720px) {
+
+                #${TOOLBAR_ID} {
+                    align-items: stretch;
+                }
+
+                #${TOOLBAR_ID} .tm-toolbar-spacer {
+                    display: none;
+                }
+
+                #${TOOLBAR_ID} .tm-global-search-group {
+                    width: 100%;
+                }
+
+                #${GLOBAL_SEARCH_ID} {
+                    flex: 1 1 auto;
+                    width: auto;
+                }
+            }
+        `;
+
+        (document.head || document.documentElement)
+            .appendChild(style);
+    }
+
+
+    // ==================================================
+    // TOOLBAR SOFORT RESERVIEREN
+    // ==================================================
+
+    function startToolbarReservation() {
+        let attempts = 0;
+
+        const timer = window.setInterval(() => {
+            attempts++;
+
+            const tableElement =
+                  document.querySelector(TABLE_SELECTOR);
+
+            if (tableElement) {
+                ensureToolbar(tableElement);
+                installToolbarObserver();
+
+                window.clearInterval(timer);
+                return;
+            }
+
+            if (attempts >= 1200) {
+                window.clearInterval(timer);
+
+                console.error(
+                    '[Angriffsfilter] Tabelle für Toolbar nicht gefunden.'
+                );
+            }
+        }, 25);
+    }
+
+
+    function installToolbarObserver() {
+        if (
+            toolbarObserver ||
+            !document.body
+        ) {
+            return;
+        }
+
+        toolbarObserver =
+            new MutationObserver(() => {
+            const tableElement =
+                  document.querySelector(TABLE_SELECTOR);
+
+            if (!tableElement) {
+                return;
+            }
+
+            ensureToolbar(tableElement);
+        });
+
+        toolbarObserver.observe(
+            document.body,
+            {
+                childList: true,
+                subtree: true
+            }
+        );
+    }
+
+
+    function ensureToolbar(tableElement) {
+        let toolbar =
+            document.getElementById(TOOLBAR_ID);
+
+        const targetParent =
+              tableElement.parentNode;
+
+        if (!targetParent) {
+            return null;
+        }
+
+        if (!toolbar) {
+            toolbar = createToolbar();
+        }
+
+        /*
+         * DataTables kann beim Neuaufbau den Wrapper verändern.
+         * Toolbar deshalb bei Bedarf wieder direkt vor #data1 setzen.
+         */
+        if (
+            toolbar.parentNode !== targetParent ||
+            toolbar.nextElementSibling !== tableElement
+        ) {
+            targetParent.insertBefore(
+                toolbar,
+                tableElement
+            );
+        }
+
+        return toolbar;
+    }
+
+
+    function createToolbar() {
+        const toolbar =
+              document.createElement('div');
+
+        toolbar.id = TOOLBAR_ID;
+
+
+        // --------------------------------------------------
+        // Geladene Angriffe
+        // --------------------------------------------------
+
+        const loadedCount =
+              document.createElement('span');
+
+        loadedCount.id = LOADED_COUNT_ID;
+        loadedCount.className = 'tm-count';
+
+        loadedCount.textContent =
+            'Lade alle Angriffe ...';
+
+
+        // --------------------------------------------------
+        // Gefilterte Angriffe
+        // --------------------------------------------------
+
+        const filteredCount =
+              document.createElement('span');
+
+        filteredCount.id = FILTERED_COUNT_ID;
+        filteredCount.className = 'tm-count';
+
+        filteredCount.textContent =
+            '0 Angriffe gefiltert';
+
+
+        // --------------------------------------------------
+        // Flexibler Abstand
+        // --------------------------------------------------
+
+        const spacer =
+              document.createElement('span');
+
+        spacer.className =
+            'tm-toolbar-spacer';
+
+
+        // --------------------------------------------------
+        // Globale Suche
+        // --------------------------------------------------
+
+        const searchGroup =
+              document.createElement('label');
+
+        searchGroup.className =
+            'tm-global-search-group';
+
+        const searchLabel =
+              document.createElement('span');
+
+        searchLabel.textContent =
+            'Globale Suche:';
+
+        const globalSearch =
+              document.createElement('input');
+
+        globalSearch.id =
+            GLOBAL_SEARCH_ID;
+
+        globalSearch.type =
+            'search';
+
+        globalSearch.placeholder =
+            'Alle Spalten durchsuchen ...';
+
+        globalSearch.setAttribute(
+            'aria-label',
+            'Alle Spalten durchsuchen'
+        );
+
+
+        // --------------------------------------------------
+        // Filter zurücksetzen
+        // --------------------------------------------------
+
+        const resetButton =
+              document.createElement('button');
+
+        resetButton.id =
+            RESET_BUTTON_ID;
+
+        resetButton.type =
+            'button';
+
+        resetButton.textContent =
+            'Alle Filter zurücksetzen';
+
+        resetButton.disabled = true;
+        resetButton.style.opacity = '0.55';
+        resetButton.style.cursor = 'default';
+
+
+        // --------------------------------------------------
+        // Daten neu laden
+        // --------------------------------------------------
+
+        const reloadButton =
+              document.createElement('button');
+
+        reloadButton.id =
+            RELOAD_BUTTON_ID;
+
+        reloadButton.type =
+            'button';
+
+        reloadButton.textContent =
+            'Daten neu laden';
+
+        reloadButton.title =
+            'Aktuelle Angriffsdaten erneut vom Server laden';
+
+
+        searchGroup.append(
+            searchLabel,
+            globalSearch
+        );
+
+        toolbar.append(
+            loadedCount,
+            filteredCount,
+            spacer,
+            searchGroup,
+            resetButton,
+            reloadButton
+        );
+
+
+        // --------------------------------------------------
+        // Globale Suche
+        // --------------------------------------------------
+
+        globalSearch.addEventListener(
+            'input',
+            debounce(() => {
+                if (!LOCAL_TABLE) {
+                    return;
+                }
+
+                LOCAL_TABLE
+                    .search(globalSearch.value)
+                    .draw();
+            })
+        );
+
+
+        // --------------------------------------------------
+        // Reset
+        // --------------------------------------------------
+
+        resetButton.addEventListener(
+            'click',
+            resetAllFilters
+        );
+
+
+        // --------------------------------------------------
+        // Manueller Reload
+        // --------------------------------------------------
+
+        reloadButton.addEventListener(
+            'click',
+            () => {
+                refreshAttackPlan();
+            }
+        );
+
+
+        return toolbar;
+    }
+
+
+    // ==================================================
+    // TOOLBAR STATUS
+    // ==================================================
+
+    function setToolbarLoading(
+    message = 'Lade Angriffsplan neu ...'
+    ) {
+        const toolbar =
+              document.getElementById(TOOLBAR_ID);
+
+        const loadedCount =
+              document.getElementById(LOADED_COUNT_ID);
+
+        const filteredCount =
+              document.getElementById(FILTERED_COUNT_ID);
+
+        const reloadButton =
+              document.getElementById(RELOAD_BUTTON_ID);
+
+        toolbar?.classList.remove('tm-error');
+        toolbar?.classList.add('tm-loading');
+
+        if (loadedCount) {
+            loadedCount.textContent = message;
+        }
+
+        if (filteredCount) {
+            filteredCount.textContent =
+                'Aktualisierung läuft ...';
+        }
+
+        if (reloadButton) {
+            reloadButton.disabled = true;
+            reloadButton.textContent =
+                'Daten werden geladen ...';
+        }
+    }
+
+
+    function setToolbarError(message) {
+        const toolbar =
+              document.getElementById(TOOLBAR_ID);
+
+        const loadedCount =
+              document.getElementById(LOADED_COUNT_ID);
+
+        const filteredCount =
+              document.getElementById(FILTERED_COUNT_ID);
+
+        const reloadButton =
+              document.getElementById(RELOAD_BUTTON_ID);
+
+        toolbar?.classList.remove('tm-loading');
+        toolbar?.classList.add('tm-error');
+
+        if (loadedCount) {
+            loadedCount.textContent = message;
+        }
+
+        if (filteredCount) {
+            filteredCount.textContent =
+                'Aktualisierung fehlgeschlagen';
+        }
+
+        if (reloadButton) {
+            reloadButton.disabled = false;
+            reloadButton.textContent =
+                'Daten neu laden';
+        }
+    }
+
+
+    function updateToolbarCounts() {
+        if (!LOCAL_TABLE) {
+            return;
+        }
+
+        const toolbar =
+              document.getElementById(TOOLBAR_ID);
+
+        const loadedCount =
+              document.getElementById(LOADED_COUNT_ID);
+
+        const filteredCount =
+              document.getElementById(FILTERED_COUNT_ID);
+
+        const resetButton =
+              document.getElementById(RESET_BUTTON_ID);
+
+        const reloadButton =
+              document.getElementById(RELOAD_BUTTON_ID);
+
+        const info =
+              LOCAL_TABLE.page.info();
+
+        toolbar?.classList.remove(
+            'tm-loading',
+            'tm-error'
+        );
+
+        if (loadedCount) {
+            loadedCount.textContent =
+                `${TOTAL_ATTACKS.toLocaleString('de-DE')} ` +
+                `Angriffe geladen`;
+        }
+
+        if (filteredCount) {
+            filteredCount.textContent =
+                `${info.recordsDisplay.toLocaleString('de-DE')} ` +
+                `Angriffe gefiltert`;
+        }
+
+        if (resetButton) {
+            const active =
+                  filtersActive();
+
+            resetButton.disabled =
+                !active;
+
+            resetButton.style.opacity =
+                active ? '1' : '0.55';
+
+            resetButton.style.cursor =
+                active ? 'pointer' : 'default';
+        }
+
+        if (reloadButton) {
+            reloadButton.disabled = false;
+            reloadButton.textContent =
+                'Daten neu laden';
+        }
+    }
+
+
+    function filtersActive() {
+        if (!LOCAL_TABLE) {
+            return false;
+        }
+
+        if (LOCAL_TABLE.search()) {
+            return true;
+        }
+
+        let active = false;
+
+        LOCAL_TABLE
+            .columns()
+            .every(function () {
+            if (this.search()) {
+                active = true;
+            }
+        });
+
+        return active;
+    }
+
+
+    // ==================================================
+    // ALLE FILTER ZURÜCKSETZEN
+    // ==================================================
+
+    function resetAllFilters() {
+        if (!LOCAL_TABLE) {
+            return;
+        }
+
+        const globalSearch =
+              document.getElementById(
+                  GLOBAL_SEARCH_ID
+              );
+
+        if (globalSearch) {
+            globalSearch.value = '';
+        }
+
+        document
+            .querySelectorAll(
+            '.tm-filter-row input, ' +
+            '.tm-filter-row select'
+        )
+            .forEach(control => {
+            control.value = '';
+        });
+
+        LOCAL_TABLE.search('');
+
+        LOCAL_TABLE
+            .columns()
+            .every(function () {
+            this.search('');
+        });
+
+        LOCAL_TABLE.draw();
+    }
+
+
+    // ==================================================
+    // DATATABLES STATE
+    // ==================================================
+
+    function cleanDataTablesStorage() {
+        [
+            window.localStorage,
+            window.sessionStorage
+        ].forEach(storage => {
+            try {
+                const keys = [];
+
+                for (
+                    let index = 0;
+                    index < storage.length;
+                    index++
+                ) {
+                    const key =
+                          storage.key(index);
+
+                    if (
+                        key &&
+                        /datatables/i.test(key)
+                    ) {
+                        keys.push(key);
+                    }
+                }
+
+                keys.forEach(key => {
+                    storage.removeItem(key);
+                });
+
+            } catch (error) {
+                console.warn(
+                    '[Angriffsfilter] DataTables-State konnte nicht entfernt werden.',
+                    error
+                );
+            }
+        });
+    }
+
+
+    // ==================================================
+    // EDIT PATCH
+    // ==================================================
+
+    function patchOriginalEditFunction() {
+        const originalEdit =
+              window.edit;
+
+        if (
+            typeof originalEdit !==
+            'function'
+        ) {
+            return false;
+        }
+
+        if (
+            originalEdit
+            .__tmAttackFilterPatched
+        ) {
+            return true;
+        }
+
+        const originalSource =
+              originalEdit.toString();
+
+        /*
+         * Nur die veraltete table-Referenz ersetzen.
+         *
+         * Original:
+         * table.row('#' + id).data()
+         *
+         * Neu:
+         * $('#data1').DataTable().row('#' + id).data()
+         */
+        const patchedSource =
+              originalSource.replace(
+                  /\btable\s*\.\s*row\s*\(/,
+                  "$('#data1').DataTable().row("
+              );
+
+        if (
+            patchedSource ===
+            originalSource
+        ) {
+            console.error(
+                '[Angriffsfilter] table.row(...) wurde in edit() nicht gefunden.'
+            );
+
+            return false;
+        }
+
+        try {
+            const patchedEdit =
+                  window.eval(
+                      `(${patchedSource})`
+                );
+
+            patchedEdit
+                .__tmAttackFilterPatched =
+                true;
+
+            patchedEdit
+                .__tmOriginalEdit =
+                originalEdit;
+
+            window.edit =
+                patchedEdit;
+
+            console.log(
+                '[Angriffsfilter] edit() verwendet die aktuelle DataTable.'
+            );
+
+            return true;
+
+        } catch (error) {
+            console.error(
+                '[Angriffsfilter] edit() konnte nicht gepatcht werden.',
+                error
+            );
+
+            return false;
+        }
+    }
+
+
+    function installEditPatchWithRetry() {
+        let attempts = 0;
+
+        const timer =
+              window.setInterval(() => {
+                  attempts++;
+
+                  if (
+                      patchOriginalEditFunction()
+                  ) {
+                      window.clearInterval(
+                          timer
+                      );
+
+                      return;
+                  }
+
+                  if (attempts >= 100) {
+                      window.clearInterval(
+                          timer
+                      );
+
+                      console.error(
+                          '[Angriffsfilter] edit() konnte nicht gepatcht werden.'
+                      );
+                  }
+
+              }, 200);
+    }
+
+
+    // ==================================================
+    // DATEN MANUELL NEU LADEN
+    // ==================================================
+
+    async function refreshAttackPlan() {
+        if (
+            refreshRunning ||
+            !LOCAL_TABLE ||
+            !AJAX_URL ||
+            !ORIGINAL_PARAMS
+        ) {
+            return;
+        }
+
+        refreshRunning = true;
+
+        setToolbarLoading(
+            'Lade Angriffsplan neu ...'
+        );
+
+        try {
+            /*
+             * Aktuellen Zustand merken.
+             */
+            const state =
+                  captureTableState();
+
+            /*
+             * Server komplett neu abfragen.
+             */
+            const newRows =
+                  await fetchAllAttacks(
+                      AJAX_URL,
+                      ORIGINAL_PARAMS
+                  );
+
+            /*
+             * Zeilen-IDs wieder korrekt vorbereiten.
+             * DT_RowData bleibt dabei unangetastet.
+             */
+            prepareRowIds(newRows);
+
+            TOTAL_ATTACKS =
+                newRows.length;
+
+            /*
+             * Bestehende lokale DataTable durch die
+             * aktuellen Serverdaten ersetzen.
+             */
+            LOCAL_TABLE.clear();
+
+            LOCAL_TABLE.rows.add(
+                newRows
+            );
+
+            /*
+             * Filter, Suche und Sortierung wieder anwenden.
+             */
+            restoreTableState(state);
+
+            LOCAL_TABLE.draw();
+
+            /*
+             * Wenn die bisherige Seite nach Delete noch existiert,
+             * wieder dorthin springen.
+             */
+            const pageInfo =
+                  LOCAL_TABLE.page.info();
+
+            if (
+                state.page >= 0 &&
+                state.page < pageInfo.pages
+            ) {
+                LOCAL_TABLE
+                    .page(state.page)
+                    .draw('page');
+            }
+
+            applyIdsToCurrentRows();
+
+            /*
+             * Sicherheitshalber Edit-Patch beibehalten.
+             */
+            patchOriginalEditFunction();
+
+            updateToolbarCounts();
+
+            console.log(
+                `[Angriffsfilter] Daten manuell neu geladen: ` +
+                `${newRows.length} Angriffe.`
+            );
+
+        } catch (error) {
+            console.error(
+                '[Angriffsfilter] Daten konnten nicht neu geladen werden.',
+                error
+            );
+
+            setToolbarError(
+                `Fehler beim Laden: ${error.message}`
+            );
+
+        } finally {
+            refreshRunning = false;
+        }
+    }
+
+
+    function captureTableState() {
+        const columnFilters = [];
+
+        document
+            .querySelectorAll(
+            '.tm-filter-row input, ' +
+            '.tm-filter-row select'
+        )
+            .forEach(control => {
+            const columnIndex =
+                  Number(
+                      control.dataset.column
+                  );
+
+            if (
+                !Number.isInteger(
+                    columnIndex
+                )
+            ) {
+                return;
+            }
+
+            columnFilters.push({
+                columnIndex,
+                value:
+                control.value,
+                isSelect:
+                control.tagName ===
+                'SELECT'
+            });
+        });
+
+        return {
+            globalSearch:
+            LOCAL_TABLE.search(),
+
+            order:
+            LOCAL_TABLE.order(),
+
+            page:
+            LOCAL_TABLE.page(),
+
+            columnFilters
+        };
+    }
+
+
+    function restoreTableState(state) {
+        /*
+         * Sortierung
+         */
+        LOCAL_TABLE.order(
+            state.order
+        );
+
+        /*
+         * Globale Suche
+         */
+        LOCAL_TABLE.search(
+            state.globalSearch
+        );
+
+        const globalSearch =
+              document.getElementById(
+                  GLOBAL_SEARCH_ID
+              );
+
+        if (globalSearch) {
+            globalSearch.value =
+                state.globalSearch;
+        }
+
+        /*
+         * Alte Column-Search-States entfernen.
+         */
+        LOCAL_TABLE
+            .columns()
+            .every(function () {
+            this.search('');
+        });
+
+        /*
+         * Spaltenfilter wiederherstellen.
+         */
+        for (
+            const filter
+            of state.columnFilters
+        ) {
+            const control =
+                  document.querySelector(
+                      `.tm-filter-row ` +
+                      `[data-column="${filter.columnIndex}"]`
+                );
+
+            if (control) {
+                control.value =
+                    filter.value;
+            }
+
+            if (!filter.value) {
+                continue;
+            }
+
+            if (filter.isSelect) {
+                LOCAL_TABLE
+                    .column(
+                    filter.columnIndex
+                )
+                    .search(
+                    `^${escapeRegex(
+                        filter.value
+                    )}$`,
+                    true,
+                    false
+                );
+
+                continue;
+            }
+
+            LOCAL_TABLE
+                .column(
+                filter.columnIndex
+            )
+                .search(
+                filter.value,
+                false,
+                true
+            );
+        }
+    }
+
+
+    // ==================================================
+    // AUF DATATABLE WARTEN
+    // ==================================================
+
+    function waitForTable() {
+        let attempts = 0;
+
+        const timer =
+              window.setInterval(() => {
+                  attempts++;
+
+                  const tableElement =
+                        document.querySelector(
+                            TABLE_SELECTOR
+                        );
+
+                  if (tableElement) {
+                      ensureToolbar(
+                          tableElement
+                      );
+                  }
+
+                  const ready =
+                        window.jQuery &&
+                        jQuery.fn?.DataTable &&
+                        jQuery.fn.DataTable
+                  .isDataTable(
+                      TABLE_SELECTOR
+                  );
+
+                  if (ready) {
+                      window.clearInterval(
+                          timer
+                      );
+
+                      initializeGlobalFiltering();
+
+                      return;
+                  }
+
+                  if (attempts >= 400) {
+                      window.clearInterval(
+                          timer
+                      );
+
+                      setToolbarError(
+                          'DataTable wurde nicht gefunden.'
+                      );
+                  }
+
+              }, 250);
+    }
+
+
+    // ==================================================
+    // ALLGEMEINE HILFSFUNKTIONEN
+    // ==================================================
+
+    function debounce(
+    callback,
+     delay = FILTER_DELAY
+    ) {
+        let timer;
+
+        return function (...args) {
+            window.clearTimeout(
+                timer
+            );
+
+            timer =
+                window.setTimeout(() => {
+                callback.apply(
+                    this,
+                    args
+                );
+            }, delay);
+        };
+    }
+
+
+    function escapeRegex(value) {
+        const text =
+              String(value ?? '');
+
+        if (
+            jQuery.fn.dataTable?.util &&
+            typeof jQuery.fn
+            .dataTable
+            .util
+            .escapeRegex ===
+            'function'
+        ) {
+            return jQuery.fn
+                .dataTable
+                .util
+                .escapeRegex(text);
+        }
+
+        return text.replace(
+            /[.*+?^${}()|[\]\\]/g,
+            '\\$&'
+        );
+    }
+
+
+    function getHeaderTitle(header) {
+        return (
+            header
+            ?.querySelector(
+                '.dt-column-title'
+            )
+            ?.textContent
+            ?.replace(
+                /\u00a0/g,
+                ' '
+            )
+            ?.replace(
+                /\s+/g,
+                ' '
+            )
+            ?.trim() ||
+            ''
+        );
+    }
+
+
+    function styleFilterControl(
+    control
+    ) {
+        control.classList.add(
+            'tm-column-filter'
+        );
+
+        control.addEventListener(
+            'click',
+            event => {
+                event.stopPropagation();
+            }
+        );
+    }
+
+
+    // ==================================================
+    // ZEILEN-ID
+    // ==================================================
+
+    function normalizeAttackId(value) {
+        if (
+            value === null ||
+            value === undefined
+        ) {
+            return '';
+        }
+
+        const normalized =
+              String(value)
+        .replace(/^#/, '')
+        .replace(
+            /^row[_-]?/i,
+            ''
+        )
+        .trim();
+
+        return /^\d+$/.test(
+            normalized
+        )
+            ? normalized
+        : '';
+    }
+
+
+    function extractAttackIdFromText(
+    value
+    ) {
+        const text =
+              String(value ?? '');
+
+        const match =
+              text.match(
+                  /(?:sendattack|edit|destroy)\s*\(\s*["']?(\d+)["']?\s*\)/i
+              );
+
+        return match?.[1] || '';
+    }
+
+
+    function collectStringFragments(
+    value,
+     result,
+     depth = 0
+    ) {
+        if (
+            value === null ||
+            value === undefined ||
+            depth > 5
+        ) {
+            return;
+        }
+
+        if (
+            typeof value ===
+            'string' ||
+            typeof value ===
+            'number'
+        ) {
+            result.push(
+                String(value)
+            );
+
+            return;
+        }
+
+        if (
+            Array.isArray(value)
+        ) {
+            value.forEach(item => {
+                collectStringFragments(
+                    item,
+                    result,
+                    depth + 1
+                );
+            });
+
+            return;
+        }
+
+        if (
+            typeof value ===
+            'object'
+        ) {
+            Object.values(value)
+                .forEach(item => {
+                collectStringFragments(
+                    item,
+                    result,
+                    depth + 1
+                );
+            });
+        }
+    }
+
+
+    function getAttackId(rowData) {
+        if (!rowData) {
+            return '';
+        }
+
+        const candidates = [
+            rowData.DT_RowId,
+            rowData.id,
+            rowData.attack_id,
+            rowData.attackId,
+            rowData._attackId
+        ];
+
+        for (
+            const candidate
+            of candidates
+        ) {
+            const id =
+                  normalizeAttackId(
+                      candidate
+                  );
+
+            if (id) {
+                return id;
+            }
+        }
+
+        const fragments = [];
+
+        collectStringFragments(
+            rowData,
+            fragments
+        );
+
+        for (
+            const fragment
+            of fragments
+        ) {
+            const id =
+                  extractAttackIdFromText(
+                      fragment
+                  );
+
+            if (id) {
+                return id;
+            }
+        }
+
+        return '';
+    }
+
+
+    function prepareRowIds(rows) {
+        rows.forEach(rowData => {
+            const attackId =
+                  getAttackId(rowData);
+
+            if (!attackId) {
+                return;
+            }
+
+            /*
+             * DT_RowData bleibt unverändert.
+             */
+            rowData.DT_RowId =
+                attackId;
+
+            rowData._attackId =
+                attackId;
+        });
+    }
+
+
+    function applyAttackRowId(
+    rowElement,
+     rowData
+    ) {
+        if (
+            !(
+                rowElement instanceof
+                HTMLElement
+            )
+        ) {
+            return;
+        }
+
+        const attackId =
+              getAttackId(rowData);
+
+        if (!attackId) {
+            return;
+        }
+
+        rowElement.id =
+            attackId;
+
+        rowElement.dataset.attackId =
+            attackId;
+    }
+
+
+    function applyIdsToCurrentRows() {
+        if (!LOCAL_TABLE) {
+            return;
+        }
+
+        LOCAL_TABLE
+            .rows({
+            page: 'current'
+        })
+            .every(function () {
+            const rowNode =
+                  this.node();
+
+            if (rowNode) {
+                applyAttackRowId(
+                    rowNode,
+                    this.data()
+                );
+            }
+        });
+    }
+
+
+    // ==================================================
+    // TYPE / UNIT FILTERWERT
+    // ==================================================
+
+    function extractFilterValue(value) {
+        if (
+            value === null ||
+            value === undefined
+        ) {
+            return '';
+        }
+
+        const text =
+              String(value);
+
+        if (!text.includes('<')) {
+            return text.trim();
+        }
+
+        const container =
+              document.createElement(
+                  'div'
+              );
+
+        container.innerHTML =
+            text;
+
+        const image =
+              container.querySelector(
+                  'img'
+              );
+
+        if (image) {
+            const attributeValue =
+                  image.getAttribute(
+                      'data-content'
+                  ) ||
+                  image.getAttribute(
+                      'alt'
+                  ) ||
+                  image.getAttribute(
+                      'title'
+                  ) ||
+                  image.getAttribute(
+                      'data-original-title'
+                  );
+
+            if (
+                attributeValue?.trim()
+            ) {
+                return attributeValue
+                    .trim();
+            }
+
+            const src =
+                  image.getAttribute(
+                      'src'
+                  );
+
+            if (src) {
+                const fileName =
+                      src
+                .split('/')
+                .pop()
+                ?.split('?')[0]
+                ?.split('#')[0];
+
+                if (fileName) {
+                    try {
+                        return decodeURIComponent(
+                            fileName
+                        )
+                            .replace(
+                            /\.[^.]+$/,
+                            ''
+                        )
+                            .replace(
+                            /[_-]+/g,
+                            ' '
+                        )
+                            .trim();
+
+                    } catch {
+                        return fileName
+                            .replace(
+                            /\.[^.]+$/,
+                            ''
+                        )
+                            .replace(
+                            /[_-]+/g,
+                            ' '
+                        )
+                            .trim();
+                    }
+                }
+            }
+        }
+
+        return (
+            container
+            .textContent
+            ?.trim() ||
+            ''
+        );
+    }
+
+
+    // ==================================================
+    // DROPDOWNS
+    // ==================================================
+
+    function createDropdownOption(
+    sourceOption
+    ) {
+        const text =
+              sourceOption
+        .textContent
+        .replace(
+            /\s+/g,
+            ' '
+        )
+        .trim();
+
+        if (
+            !text ||
+            text.toLowerCase() ===
+            'no data'
+        ) {
+            return null;
+        }
+
+        const option =
+              document.createElement(
+                  'option'
+              );
+
+        option.value = text;
+        option.textContent = text;
+
+        option.disabled =
+            sourceOption.disabled;
+
+        return option;
+    }
+
+
+    function createDropdownFromSource(
+    configuration
+    ) {
+        const sources =
+              Array.from(
+                  document
+                  .querySelectorAll(
+                      configuration.selector
+                  )
+              );
+
+        const source =
+              sources.find(
+                  element =>
+                  !element.closest(
+                      '#editItemForm'
+                  )
+              ) ||
+              sources[0];
+
+        if (!source) {
+            console.warn(
+                '[Angriffsfilter] Quelldropdown nicht gefunden:',
+                configuration.selector
+            );
+
+            return null;
+        }
+
+        const select =
+              document.createElement(
+                  'select'
+              );
+
+        const emptyOption =
+              document.createElement(
+                  'option'
+              );
+
+        emptyOption.value = '';
+
+        emptyOption.textContent =
+            configuration.emptyLabel;
+
+        select.appendChild(
+            emptyOption
+        );
+
+        for (
+            const child
+            of source.children
+        ) {
+            if (
+                child.tagName ===
+                'OPTGROUP'
+            ) {
+                const group =
+                      document.createElement(
+                          'optgroup'
+                      );
+
+                group.label =
+                    child.label;
+
+                for (
+                    const sourceOption
+                    of child.children
+                ) {
+                    if (
+                        sourceOption
+                        .tagName !==
+                        'OPTION'
+                    ) {
+                        continue;
+                    }
+
+                    const option =
+                          createDropdownOption(
+                              sourceOption
+                          );
+
+                    if (option) {
+                        group.appendChild(
+                            option
+                        );
+                    }
+                }
+
+                if (
+                    group.children.length
+                ) {
+                    select.appendChild(
+                        group
+                    );
+                }
+
+                continue;
+            }
+
+            if (
+                child.tagName ===
+                'OPTION'
+            ) {
+                const option =
+                      createDropdownOption(
+                          child
+                      );
+
+                if (option) {
+                    select.appendChild(
+                        option
+                    );
+                }
+            }
+        }
+
+        styleFilterControl(
+            select
+        );
+
+        return select;
+    }
+
+
+    // ==================================================
+    // REQUEST PARAMETER
+    // ==================================================
+
+    function prepareRequestParams(
+    originalParams,
+     start,
+     draw
+    ) {
+        const params =
+              jQuery.extend(
+                  true,
+                  {},
+                  originalParams
+              );
+
+        params.start =
+            start;
+
+        params.length =
+            PAGE_SIZE;
+
+        params.draw =
+            draw;
+
+        params.search ??= {};
+
+        params.search.value =
+            '';
+
+        params.search.regex =
+            false;
+
+        if (
+            Array.isArray(
+                params.columns
+            )
+        ) {
+            params.columns
+                .forEach(column => {
+                column.search ??= {};
+
+                column.search.value =
+                    '';
+
+                column.search.regex =
+                    false;
+            });
+        }
+
+        return params;
+    }
+
+
+    // ==================================================
+    // ALLE ANGRIFFE LADEN
+    // ==================================================
+
+    async function fetchAllAttacks(
+    url,
+     originalParams
+    ) {
+        const allRows = [];
+
+        let start = 0;
+
+        let draw =
+            Number(
+                originalParams.draw ||
+                1
+            ) + 1;
+
+        let totalRecords =
+            null;
+
+        for (
+            let page = 1;
+            page <= MAX_PAGES;
+            page++
+        ) {
+            const params =
+                  prepareRequestParams(
+                      originalParams,
+                      start,
+                      draw++
+                  );
+
+            const response =
+                  await jQuery.ajax({
+                      url,
+                      type: 'GET',
+                      data: params,
+                      dataType: 'json',
+                      cache: false
+                  });
+
+            if (
+                !response ||
+                !Array.isArray(
+                    response.data
+                )
+            ) {
+                throw new Error(
+                    'Ungültige Serverantwort.'
+                );
+            }
+
+            const rows =
+                  response.data;
+
+            allRows.push(
+                ...rows
+            );
+
+            const reportedTotal =
+                  Number(
+                      response
+                      .recordsFiltered ??
+                      response
+                      .recordsTotal
+                  );
+
+            if (
+                Number.isFinite(
+                    reportedTotal
+                )
+            ) {
+                totalRecords =
+                    reportedTotal;
+            }
+
+            console.log(
+                `[Angriffsfilter] Seite ${page}: ` +
+                `${allRows.length}` +
+                (
+                    totalRecords !==
+                    null
+                    ? ` / ${totalRecords}`
+                        : ''
+                )
+            );
+
+            if (!rows.length) {
+                break;
+            }
+
+            if (
+                totalRecords !== null &&
+                allRows.length >=
+                totalRecords
+            ) {
+                break;
+            }
+
+            if (
+                totalRecords === null &&
+                rows.length <
+                PAGE_SIZE
+            ) {
+                break;
+            }
+
+            start +=
+                rows.length;
+        }
+
+        if (
+            totalRecords !== null &&
+            allRows.length <
+            totalRecords
+        ) {
+            throw new Error(
+                `Nur ${allRows.length} von ` +
+                `${totalRecords} Angriffen geladen.`
+            );
+        }
+
+        return allRows;
+    }
+
+
+    // ==================================================
+    // TYPE / UNIT RENDERER
+    // ==================================================
+
+    function enhanceDropdownRenderers(
+    options,
+     headers
+    ) {
+        options.columns.forEach(
+            (column, index) => {
+                const title =
+                      headers[index];
+
+                if (
+                    !(
+                        title in
+                        DROPDOWN_FILTER_COLUMNS
+                    )
+                ) {
+                    return;
+                }
+
+                const originalRender =
+                      column.render;
+
+                column.render =
+                    function (
+                data,
+                 type,
+                 row,
+                 meta
+                ) {
+                    let renderedValue =
+                        data;
+
+                    if (
+                        typeof originalRender ===
+                        'function'
+                    ) {
+                        renderedValue =
+                            originalRender.call(
+                            this,
+                            data,
+                            type ===
+                            'filter'
+                            ? 'display'
+                            : type,
+                            row,
+                            meta
+                        );
+
+                    } else if (
+                        originalRender &&
+                        typeof originalRender ===
+                        'object'
+                    ) {
+                        const property =
+                              type ===
+                              'filter'
+                        ? (
+                            originalRender
+                            .filter ??
+                            originalRender
+                            .display ??
+                            originalRender
+                            ._
+                        )
+                        : (
+                            originalRender[
+                                type
+                            ] ??
+                            originalRender
+                            ._
+                        );
+
+                        if (
+                            typeof property ===
+                            'string'
+                        ) {
+                            renderedValue =
+                                property
+                                .split('.')
+                                .reduce(
+                                (
+                                    current,
+                                    key
+                                ) =>
+                                current
+                                ?.[key],
+                                row
+                            );
+                        }
+                    }
+
+                    if (
+                        type ===
+                        'filter'
+                    ) {
+                        return extractFilterValue(
+                            renderedValue
+                        );
+                    }
+
+                    return renderedValue;
+                };
+            }
+        );
+    }
+
+
+    // ==================================================
+    // ROW CALLBACKS
+    // ==================================================
+
+    function configureRowCallbacks(
+    options
+    ) {
+        const originalCreatedRow =
+              typeof options
+        .createdRow ===
+              'function'
+        ? options
+        .createdRow
+        : (
+            typeof options
+            .fnCreatedRow ===
+            'function'
+            ? options
+            .fnCreatedRow
+            : null
+        );
+
+        const originalRowCallback =
+              typeof options
+        .rowCallback ===
+              'function'
+        ? options
+        .rowCallback
+        : (
+            typeof options
+            .fnRowCallback ===
+            'function'
+            ? options
+            .fnRowCallback
+            : null
+        );
+
+        delete options.fnCreatedRow;
+        delete options.fnRowCallback;
+
+        options.createdRow =
+            function (
+        row,
+         data,
+         dataIndex,
+         cells
+        ) {
+            if (
+                originalCreatedRow
+            ) {
+                originalCreatedRow.call(
+                    this,
+                    row,
+                    data,
+                    dataIndex,
+                    cells
+                );
+            }
+
+            applyAttackRowId(
+                row,
+                data
+            );
+        };
+
+        options.rowCallback =
+            function (
+        row,
+         data
+        ) {
+            if (
+                originalRowCallback
+            ) {
+                originalRowCallback
+                    .apply(
+                    this,
+                    arguments
+                );
+            }
+
+            applyAttackRowId(
+                row,
+                data
+            );
+
+            return row;
+        };
+    }
+
+
+    // ==================================================
+    // SPALTENFILTER
+    // ==================================================
+
+    function createTextFilter(
+    dataTable,
+     columnIndex,
+     title
+    ) {
+        const input =
+              document.createElement(
+                  'input'
+              );
+
+        input.type =
+            'search';
+
+        input.placeholder =
+            'Filtern ...';
+
+        input.title =
+            `Nach ${title} filtern`;
+
+        input.dataset.column =
+            columnIndex;
+
+        styleFilterControl(
+            input
+        );
+
+        input.addEventListener(
+            'input',
+            debounce(() => {
+                dataTable
+                    .column(
+                    columnIndex
+                )
+                    .search(
+                    input.value,
+                    false,
+                    true
+                )
+                    .draw();
+            })
+        );
+
+        return input;
+    }
+
+
+    function createDropdownFilter(
+    dataTable,
+     columnIndex,
+     title
+    ) {
+        const select =
+              createDropdownFromSource(
+                  DROPDOWN_FILTER_COLUMNS[
+                      title
+                  ]
+              );
+
+        if (!select) {
+            return null;
+        }
+
+        select.dataset.column =
+            columnIndex;
+
+        select.addEventListener(
+            'change',
+            () => {
+                const value =
+                      select.value.trim();
+
+                if (!value) {
+                    dataTable
+                        .column(
+                        columnIndex
+                    )
+                        .search('')
+                        .draw();
+
+                    return;
+                }
+
+                dataTable
+                    .column(
+                    columnIndex
+                )
+                    .search(
+                    `^${escapeRegex(
+                        value
+                    )}$`,
+                    true,
+                    false
+                )
+                    .draw();
+            }
+        );
+
+        return select;
+    }
+
+
+    function addColumnFilters(
+    dataTable,
+     tableElement
+    ) {
+        const thead =
+              tableElement
+        .querySelector(
+            'thead'
+        );
+
+        if (!thead) {
+            return;
+        }
+
+        thead
+            .querySelector(
+            '.tm-filter-row'
+        )
+            ?.remove();
+
+        const filterRow =
+              document.createElement(
+                  'tr'
+              );
+
+        filterRow.className =
+            'tm-filter-row';
+
+        dataTable
+            .columns()
+            .every(
+            function (
+            columnIndex
+            ) {
+                const title =
+                      getHeaderTitle(
+                          this.header()
+                      );
+
+                const th =
+                      document
+                .createElement(
+                    'th'
+                );
+
+                let control =
+                    null;
+
+                if (
+                    title in
+                    DROPDOWN_FILTER_COLUMNS
+                ) {
+                    control =
+                        createDropdownFilter(
+                        dataTable,
+                        columnIndex,
+                        title
+                    );
+
+                } else if (
+                    TEXT_FILTER_COLUMNS
+                    .has(title)
+                ) {
+                    control =
+                        createTextFilter(
+                        dataTable,
+                        columnIndex,
+                        title
+                    );
+                }
+
+                if (control) {
+                    th.appendChild(
+                        control
+                    );
+                }
+
+                filterRow
+                    .appendChild(
+                    th
+                );
+            }
+        );
+
+        thead.appendChild(
+            filterRow
+        );
+    }
+
+
+    // ==================================================
+    // INITIALISIERUNG
+    // ==================================================
+
+    async function initializeGlobalFiltering() {
+        const tableElement =
+              document.querySelector(
+                  TABLE_SELECTOR
+              );
+
+        if (
+            !tableElement ||
+            tableElement
+            .dataset
+            .tmGlobalFilter ===
+            'loading' ||
+            tableElement
+            .dataset
+            .tmGlobalFilter ===
+            'ready'
+        ) {
+            return;
+        }
+
+        ensureToolbar(
+            tableElement
+        );
+
+        tableElement
+            .dataset
+            .tmGlobalFilter =
+            'loading';
+
+        setToolbarLoading(
+            'Lade alle Angriffe ...'
+        );
+
+        const $table =
+              jQuery(
+                  tableElement
+              );
+
+        const originalTable =
+              $table.DataTable();
+
+        const settings =
+              originalTable
+        .settings()[0];
+
+        AJAX_URL =
+            originalTable
+            .ajax
+            .url();
+
+        ORIGINAL_PARAMS =
+            originalTable
+            .ajax
+            .params();
+
+        const headers = [];
+
+        originalTable
+            .columns()
+            .every(
+            function (index) {
+                headers[index] =
+                    getHeaderTitle(
+                    this.header()
+                );
+            }
+        );
+
+        try {
+            const allRows =
+                  await fetchAllAttacks(
+                      AJAX_URL,
+                      ORIGINAL_PARAMS
+                  );
+
+            prepareRowIds(
+                allRows
+            );
+
+            TOTAL_ATTACKS =
+                allRows.length;
+
+            const options =
+                  jQuery.extend(
+                      true,
+                      {},
+                      settings.oInit ||
+                      {}
+                  );
+
+            const currentOrder =
+                  originalTable
+            .order();
+
+            if (
+                !Array.isArray(
+                    options.columns
+                ) ||
+                options.columns.length !==
+                settings
+                .aoColumns
+                .length
+            ) {
+                options.columns =
+                    settings
+                    .aoColumns
+                    .map(column => {
+                    const definition = {
+                        data:
+                        column.mData,
+
+                        orderable:
+                        column
+                        .bSortable,
+
+                        searchable:
+                        column
+                        .bSearchable !==
+                        false
+                    };
+
+                    if (
+                        column.sName
+                    ) {
+                        definition.name =
+                            column.sName;
+                    }
+
+                    if (
+                        column.mRender
+                    ) {
+                        definition.render =
+                            column.mRender;
+                    }
+
+                    return definition;
+                });
+            }
+
+            enhanceDropdownRenderers(
+                options,
+                headers
+            );
+
+            configureRowCallbacks(
+                options
+            );
+
+            delete options.ajax;
+            delete options.sAjaxSource;
+
+            options.serverSide =
+                false;
+
+            options.processing =
+                false;
+
+            options.stateSave =
+                false;
+
+            options.searching =
+                true;
+
+            options.data =
+                allRows;
+
+            options.deferRender =
+                true;
+
+            options.rowId =
+                'DT_RowId';
+
+            options.pageLength =
+                PAGE_SIZE;
+
+            options.order =
+                currentOrder;
+
+            options.lengthMenu = [
+                [
+                    50,
+                    100,
+                    200,
+                    -1
+                ],
+                [
+                    50,
+                    100,
+                    200,
+                    'Alle'
+                ]
+            ];
+
+            originalTable.destroy();
+
+            $table
+                .find('tbody')
+                .empty();
+
+            LOCAL_TABLE =
+                $table.DataTable(
+                options
+            );
+
+            /*
+             * DataTables kann den Wrapper neu aufgebaut haben.
+             */
+            ensureToolbar(
+                tableElement
+            );
+
+            /*
+             * Edit muss weiterhin auf die aktuelle
+             * lokale DataTable zugreifen.
+             */
+            patchOriginalEditFunction();
+
+            applyIdsToCurrentRows();
+
+            LOCAL_TABLE
+                .off(
+                'draw.dt.tmAttackFilter'
+            )
+                .on(
+                'draw.dt.tmAttackFilter',
+                () => {
+                    ensureToolbar(
+                        tableElement
+                    );
+
+                    applyIdsToCurrentRows();
+
+                    updateToolbarCounts();
+                }
+            );
+
+            addColumnFilters(
+                LOCAL_TABLE,
+                tableElement
+            );
+
+            tableElement
+                .dataset
+                .tmGlobalFilter =
+                'ready';
+
+            updateToolbarCounts();
+
+            console.log(
+                `[Angriffsfilter] Version 3.0 aktiv: ` +
+                `${TOTAL_ATTACKS} Angriffe, ` +
+                `Seitengröße ${PAGE_SIZE}.`
+            );
+
+        } catch (error) {
+            console.error(
+                '[Angriffsfilter]',
+                error
+            );
+
+            tableElement
+                .dataset
+                .tmGlobalFilter =
+                'error';
+
+            setToolbarError(
+                `Fehler: ${error.message}`
+            );
+        }
+    }
+
+})();
