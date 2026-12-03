@@ -61,6 +61,15 @@ klein, nachvollziehbar und auf das betroffene Script begrenzt bleiben.
 - Nach einem Seitenneuladen muss die Injektion erneut ausgefuehrt werden, sofern kein
   persistenter Userscript-Mechanismus im Browser vorhanden ist.
 
+## Verbindlicher Versions- und VerÃ¶ffentlichungsschritt
+
+- Bei jeder Ã„nderung an einem Userscript muss vor dem Commit die `@version` des konkret
+  geÃ¤nderten Scripts erhÃ¶ht werden: mindestens PATCH, bei grÃ¶ÃŸeren Ã„nderungen nach SemVer
+  passend MINOR oder MAJOR.
+- Reihenfolge vor jedem Commit und Push: Userscript-Version erhÃ¶hen, SyntaxprÃ¼fung ausfÃ¼hren,
+  Git-Status kontrollieren, committen und nach `main` pushen.
+- Ein Commit eines geÃ¤nderten Userscripts ohne passende VersionserhÃ¶hung ist nicht zulÃ¤ssig.
+
 ## Baseline-Erweiterungen
 
 Projekt- oder Nutzeranforderungen können unterhalb dieses Abschnitts ergänzt werden. Spezifischere

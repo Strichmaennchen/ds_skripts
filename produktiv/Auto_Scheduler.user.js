@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Scheduler
-// @version      1.4.0
+// @version      1.4.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @description  Ermöglicht das Versenden eines Befehls auf eine vorher definierte Ankunftszeit (verboten, bannable)
