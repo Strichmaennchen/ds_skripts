@@ -94,15 +94,20 @@
 
         const schedule = (arrival, selectedButton) => {
             if (!arrival || Number.isNaN(arrival.getTime()) || !confirm || !window.Timing || buttons[0].disabled || buttons[1].disabled) return;
-            if (arrival.getTime() <= Date.now()) return showError('Die Uhrzeit liegt bereits in der Vergangenheit.');
+            const serverNow = Number(window.Timing.getCurrentServerTime());
+            const now = Math.max(
+                Date.now(),
+                Number.isFinite(serverNow) ? serverNow : 0
+            );
+            const attack = arrival.getTime() - durationMs;
+            if (arrival.getTime() <= now || attack <= now) return showError('Die eingegebene Zeit liegt bereits in der Vergangenheit.');
             const value = Number(offset.value || 50);
             localStorage.setItem('CS.offset', value);
             selectedButton.classList.add('selected');
             buttons.forEach(button => button.disabled = true);
             fields.forEach(field => field.disabled = true);
             confirm.classList.add('btn-disabled');
-            const attack = arrival.getTime() - durationMs;
-            const delay = Math.max(0, attack - window.Timing.getCurrentServerTime() + value);
+            const delay = attack - (Number.isFinite(serverNow) ? serverNow : Date.now()) + value;
             scheduleTimer = setTimeout(() => {
                 scheduleTimer = null;
                 confirm.click();
