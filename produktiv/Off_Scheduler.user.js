@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Scheduler Flash
+// @name         Off: Scheduler
 // @version      1.0.1
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Scheduler%20Flash.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Scheduler%20Flash.user.js
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Off_Scheduler.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Off_Scheduler.user.js
 // @match        *://*.die-staemme.de/game.php?*&screen=place*&try=confirm
 // @grant        none
 // ==/UserScript==
