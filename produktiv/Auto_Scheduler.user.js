@@ -24,13 +24,13 @@
         if (table) table.classList.add('CS-scheduler-table');
         const style = document.createElement('style');
         style.textContent = `
-            .CS-scheduler-table { width: 400px !important; max-width: 400px !important; table-layout: fixed; }
-            .CS-scheduler-row > td:first-child { width: 72px; }
+            .CS-scheduler-table { width: max-content !important; min-width: 400px !important; table-layout: auto; }
+            .CS-scheduler-table tr > td:first-child { width: 1%; white-space: nowrap; padding-right: 8px; }
             .CS-scheduler-row > td:last-child { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
             .CS-scheduler-input { box-sizing: border-box; border: 1px solid #b9a36b; border-radius: 3px; padding: 4px 6px; background: #fffdf5; }
             .CS-scheduler-input:focus { border-color: #4b8f29; outline: 2px solid rgba(75, 143, 41, .2); }
             .CS-scheduler-button { min-width: 82px; margin-left: auto; }
-            .CS-scheduler-button.selected { border-color: #2f6d2c; background: #8fca70; box-shadow: 0 0 0 2px rgba(76, 154, 66, .3); }
+            .CS-scheduler-button.selected { border-color: #aaa !important; background: #c3d8b8 !important; box-shadow: none; color: #555; opacity: 1; }
             #CStime, #CStext { flex: 1 1 auto; min-width: 0; }
             #CSoffset { flex: 0 0 100px; }
         `;
