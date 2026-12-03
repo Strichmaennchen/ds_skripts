@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Auto: Scheduler
-// @version      1.1.0
+// @version      1.3.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
-// @match        *://*.die-staemme.de/game.php?*&screen=place*&try=confirm
+// @match        https://*.die-staemme.de/game.php?*&screen=place*&try=confirm
 // @grant        none
 // ==/UserScript==
 
@@ -18,39 +18,85 @@
         const durationMs = (duration[0] * 3600 + duration[1] * 60 + duration[2]) * 1000;
         const pad = (value, length = 2) => String(value).padStart(length, '0');
         const inputValue = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+        const body = form.querySelector('tbody');
+        const table = body?.closest('table');
 
-        form.querySelector('tbody').insertAdjacentHTML('beforeend',
-            '<tr><td>Arrival:</td><td><input type="datetime-local" id="CStime" step=".001"> <button type="button" id="popupBtn" class="btn">Popup</button></td></tr>' +
-            '<tr><td>Offset:</td><td><input type="number" id="CSoffset"> <button type="button" id="CSbutton" class="btn">Schedule</button></td></tr>'
+        if (table) table.classList.add('CS-scheduler-table');
+        const style = document.createElement('style');
+        style.textContent = `
+            .CS-scheduler-table { width: 400px !important; max-width: 400px !important; table-layout: fixed; }
+            .CS-scheduler-row > td:first-child { width: 72px; }
+            .CS-scheduler-row > td:last-child { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+            .CS-scheduler-input { box-sizing: border-box; border: 1px solid #b9a36b; border-radius: 3px; padding: 4px 6px; background: #fffdf5; }
+            .CS-scheduler-input:focus { border-color: #4b8f29; outline: 2px solid rgba(75, 143, 41, .2); }
+            .CS-scheduler-button { min-width: 82px; margin-left: auto; }
+            .CS-scheduler-button.selected { border-color: #2f6d2c; background: #8fca70; box-shadow: 0 0 0 2px rgba(76, 154, 66, .3); }
+            #CStime, #CStext { flex: 1 1 auto; min-width: 0; }
+            #CSoffset { flex: 0 0 100px; }
+        `;
+        document.head.append(style);
+
+        body.insertAdjacentHTML('beforeend',
+            '<tr class="CS-scheduler-row"><td>Ankunft:</td><td><input type="datetime-local" id="CStime" class="CS-scheduler-input" step=".001"> <button type="button" id="CSdateButton" class="btn CS-scheduler-button">Schedule</button></td></tr>' +
+            '<tr class="CS-scheduler-row"><td>Freitext:</td><td><input type="text" id="CStext" class="CS-scheduler-input" placeholder="heute um 14:53:35"> <button type="button" id="CStextButton" class="btn CS-scheduler-button">Schedule</button></td></tr>' +
+            '<tr class="CS-scheduler-row"><td>Offset:</td><td><input type="number" id="CSoffset" class="CS-scheduler-input"> ms</td></tr>'
         );
 
         const time = form.querySelector('#CStime');
+        const text = form.querySelector('#CStext');
         const offset = form.querySelector('#CSoffset');
-        const schedule = form.querySelector('#CSbutton');
+        const buttons = form.querySelectorAll('#CSdateButton, #CStextButton');
         const confirm = document.querySelector('#troop_confirm_submit');
-        offset.value = localStorage.getItem('CS.offset') ?? '50';
+        const savedOffset = localStorage.getItem('CS.offset');
+        offset.value = savedOffset && savedOffset !== '0' ? savedOffset : '50';
         time.value = inputValue(new Date(Date.now() + durationMs));
 
-        const scheduleCommand = () => {
-            if (!confirm || !window.Timing) return;
-            localStorage.setItem('CS.offset', offset.value || '50');
+        const parseText = value => {
+            let match = value.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
+            if (match) {
+                const date = new Date(+match[3], +match[2] - 1, +match[1], +match[4], +match[5], +match[6], +(match[7] || '').padEnd(3, '0'));
+                return date.getFullYear() === +match[3] && date.getMonth() === +match[2] - 1 && date.getDate() === +match[1] && date.getHours() === +match[4] && date.getMinutes() === +match[5] && date.getSeconds() === +match[6] ? date : null;
+            }
+
+            match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
+            if (match) {
+                const date = new Date(+match[1], +match[2] - 1, +match[3], +match[4], +match[5], +match[6], +(match[7] || '').padEnd(3, '0'));
+                return date.getFullYear() === +match[1] && date.getMonth() === +match[2] - 1 && date.getDate() === +match[3] && date.getHours() === +match[4] && date.getMinutes() === +match[5] && date.getSeconds() === +match[6] ? date : null;
+            }
+
+            match = value.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
+            if (match) {
+                const date = new Date();
+                date.setHours(+match[1], +match[2], +match[3], +(match[4] || '').padEnd(3, '0'));
+                return +match[1] < 24 && +match[2] < 60 && +match[3] < 60 ? date : null;
+            }
+
+            match = value.trim().toLowerCase().match(/^(heute|morgen|today|tomorrow)\s+(?:um|at)\s+(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
+            if (!match) return null;
+            const date = new Date();
+            if (match[1] === 'morgen' || match[1] === 'tomorrow') date.setDate(date.getDate() + 1);
+            date.setHours(+match[2], +match[3], +match[4], +(match[5] || '').padEnd(3, '0'));
+            return date;
+        };
+
+        const schedule = (arrival, selectedButton) => {
+            if (!arrival || Number.isNaN(arrival.getTime()) || !confirm || !window.Timing || buttons[0].disabled || buttons[1].disabled) return;
+            if (arrival.getTime() <= Date.now()) return window.alert('Die Uhrzeit liegt bereits in der Vergangenheit.');
+            const value = Number(offset.value || 50);
+            localStorage.setItem('CS.offset', value);
+            selectedButton.classList.add('selected');
+            buttons.forEach(button => button.disabled = true);
             confirm.classList.add('btn-disabled');
-            schedule.disabled = true;
-            const attack = new Date(time.value).getTime() - durationMs;
-            const delay = Math.max(0, attack - Timing.getCurrentServerTime() + Number(offset.value || 0));
+            const attack = arrival.getTime() - durationMs;
+            const delay = Math.max(0, attack - window.Timing.getCurrentServerTime() + value);
             setTimeout(() => confirm.click(), delay);
         };
 
-        schedule.addEventListener('click', scheduleCommand);
-        form.querySelector('#popupBtn').addEventListener('click', () => {
-            const value = window.prompt('Ziel-Uhrzeit (HH:MM:SS oder HH:MM:SS.sss):', time.value.slice(11));
-            if (value === null) return;
-            const match = value.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
-            if (!match || +match[1] > 23 || +match[2] > 59 || +match[3] > 59) return window.alert('Bitte eine gültige Uhrzeit eingeben.');
-            const target = new Date(time.value);
-            target.setHours(+match[1], +match[2], +match[3], +(match[4] || '').padEnd(3, '0'));
-            time.value = inputValue(target);
-            scheduleCommand();
+        buttons[0].addEventListener('click', () => schedule(new Date(time.value), buttons[0]));
+        buttons[1].addEventListener('click', () => {
+            const arrival = parseText(text.value);
+            if (arrival) schedule(arrival, buttons[1]);
+            else window.alert('Ungültiges Zeitformat.');
         });
     };
 
