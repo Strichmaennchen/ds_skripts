@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Scheduler
-// @version      1.3.0
+// @version      1.4.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @match        https://*.die-staemme.de/game.php?*&screen=place*&try=confirm
@@ -29,9 +29,11 @@
             .CS-scheduler-row > td:last-child { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
             .CS-scheduler-input { box-sizing: border-box; border: 1px solid #b9a36b; border-radius: 3px; padding: 4px 6px; background: #fffdf5; }
             .CS-scheduler-input:focus { border-color: #4b8f29; outline: 2px solid rgba(75, 143, 41, .2); }
+            .CS-scheduler-input:disabled { cursor: not-allowed; opacity: .65; }
             .CS-scheduler-button { min-width: 82px; margin-left: auto; }
             .CS-scheduler-button.selected { border-color: #aaa !important; background: #c3d8b8 !important; box-shadow: none; color: #555; opacity: 1; }
             .CS-scheduler-button.selected:hover:disabled { border-color: #aaa !important; background: #c3d8b8 !important; background-image: none !important; box-shadow: none !important; color: #555 !important; opacity: 1 !important; filter: none !important; }
+            .CS-reset-button { margin-left: auto; }
             #CStime, #CStext { flex: 1 1 auto; min-width: 0; }
             #CSoffset { flex: 0 0 100px; }
         `;
@@ -40,14 +42,17 @@
         body.insertAdjacentHTML('beforeend',
             '<tr class="CS-scheduler-row"><td>Ankunft:</td><td><input type="datetime-local" id="CStime" class="CS-scheduler-input" step=".001"> <button type="button" id="CSdateButton" class="btn CS-scheduler-button">Schedule</button></td></tr>' +
             '<tr class="CS-scheduler-row"><td>Freitext:</td><td><input type="text" id="CStext" class="CS-scheduler-input" placeholder="heute um 14:53:35"> <button type="button" id="CStextButton" class="btn CS-scheduler-button">Schedule</button></td></tr>' +
-            '<tr class="CS-scheduler-row"><td>Offset:</td><td><input type="number" id="CSoffset" class="CS-scheduler-input"> ms</td></tr>'
+            '<tr class="CS-scheduler-row"><td>Offset:</td><td><input type="number" id="CSoffset" class="CS-scheduler-input"> ms <button type="button" id="CSresetButton" class="btn CS-reset-button">Reset</button></td></tr>'
         );
 
         const time = form.querySelector('#CStime');
         const text = form.querySelector('#CStext');
         const offset = form.querySelector('#CSoffset');
+        const reset = form.querySelector('#CSresetButton');
         const buttons = form.querySelectorAll('#CSdateButton, #CStextButton');
         const confirm = document.querySelector('#troop_confirm_submit');
+        const fields = [time, text, offset];
+        let scheduleTimer = null;
         const savedOffset = localStorage.getItem('CS.offset');
         offset.value = savedOffset && savedOffset !== '0' ? savedOffset : '50';
         time.value = inputValue(new Date(Date.now() + durationMs));
@@ -87,11 +92,28 @@
             localStorage.setItem('CS.offset', value);
             selectedButton.classList.add('selected');
             buttons.forEach(button => button.disabled = true);
+            fields.forEach(field => field.disabled = true);
             confirm.classList.add('btn-disabled');
             const attack = arrival.getTime() - durationMs;
             const delay = Math.max(0, attack - window.Timing.getCurrentServerTime() + value);
-            setTimeout(() => confirm.click(), delay);
+            scheduleTimer = setTimeout(() => {
+                scheduleTimer = null;
+                confirm.click();
+            }, delay);
         };
+
+        reset.addEventListener('click', () => {
+            if (scheduleTimer !== null) {
+                clearTimeout(scheduleTimer);
+                scheduleTimer = null;
+            }
+            buttons.forEach(button => {
+                button.disabled = false;
+                button.classList.remove('selected');
+            });
+            fields.forEach(field => field.disabled = false);
+            confirm?.classList.remove('btn-disabled');
+        });
 
         buttons[0].addEventListener('click', () => schedule(new Date(time.value), buttons[0]));
         buttons[1].addEventListener('click', () => {
