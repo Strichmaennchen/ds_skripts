@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Off: Scheduler
+// @name         Auto: Scheduler
 // @version      1.0.1
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Off_Scheduler.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Off_Scheduler.user.js
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @match        *://*.die-staemme.de/game.php?*&screen=place*&try=confirm
 // @grant        none
 // ==/UserScript==
