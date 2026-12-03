@@ -1,92 +1,58 @@
 // ==UserScript==
 // @name         Auto: Scheduler
-// @version      1.0.1
+// @version      1.1.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @match        *://*.die-staemme.de/game.php?*&screen=place*&try=confirm
 // @grant        none
 // ==/UserScript==
 
-CommandSender = {
-    confirmButton: null,
-    duration: null,
-    dateNow: null,
-    offset: null,
-    init: function() {
-        $($('#command-data-form').find('tbody')[0]).append(
+(() => {
+    const init = () => {
+        const form = document.querySelector('#command-data-form');
+        if (!form || form.querySelector('#CStime')) return;
+
+        const duration = [...form.querySelectorAll('td')]
+            .find(td => td.textContent.includes('Dauer:'))?.nextElementSibling?.textContent.trim()
+            .split(':').map(Number) || [0, 0, 0];
+        const durationMs = (duration[0] * 3600 + duration[1] * 60 + duration[2]) * 1000;
+        const pad = (value, length = 2) => String(value).padStart(length, '0');
+        const inputValue = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+
+        form.querySelector('tbody').insertAdjacentHTML('beforeend',
             '<tr><td>Arrival:</td><td><input type="datetime-local" id="CStime" step=".001"> <button type="button" id="popupBtn" class="btn">Popup</button></td></tr>' +
             '<tr><td>Offset:</td><td><input type="number" id="CSoffset"> <button type="button" id="CSbutton" class="btn">Schedule</button></td></tr>'
         );
-        this.confirmButton = $('#troop_confirm_submit');
-        this.duration = $('#command-data-form').find('td:contains("Dauer:")').next().text().split(':').map(Number);
-        this.offset = localStorage.getItem('CS.offset') || 0;
-        this.dateNow = this.convertToInput(new Date());
-        $('#CSoffset').val(this.offset);
-        $('#CStime').val(this.dateNow);
 
-        $('#CSbutton').click(function() {
-            var offset = Number($('#CSoffset').val());
-            var attackTime = CommandSender.getAttackTime();
-            localStorage.setItem('CS.offset', offset);
-            CommandSender.confirmButton.addClass('btn-disabled');
-            setTimeout(function() {
-                CommandSender.confirmButton.click();
-            }, attackTime - Timing.getCurrentServerTime() + offset);
-            this.disabled = true;
-        });
+        const time = form.querySelector('#CStime');
+        const offset = form.querySelector('#CSoffset');
+        const schedule = form.querySelector('#CSbutton');
+        const confirm = document.querySelector('#troop_confirm_submit');
+        offset.value = localStorage.getItem('CS.offset') ?? '50';
+        time.value = inputValue(new Date(Date.now() + durationMs));
 
-        // Popup hinzufÃ¼gen
-        $('#popupBtn').click(function() {
-            var input = prompt("Gib die Ziel-Uhrzeit ein (HH:MM:SS oder HH:MM:SS.sss):", "");
-            if (input) {
-                var currentVal = $('#CStime').val();
-                var datePart = currentVal.split('T')[0];
-                var fullTime = datePart + 'T' + input;
-                $('#CStime').val(fullTime);
-                setTimeout(function() {
-                    $('#CSbutton').click();
-                }, 200);
-            }
-        });
-    },
-    getAttackTime: function() {
-        var d = new Date($('#CStime').val().replace('T', ' '));
-        d.setHours(d.getHours() - this.duration[0]);
-        d.setMinutes(d.getMinutes() - this.duration[1]);
-        d.setSeconds(d.getSeconds() - this.duration[2]);
-        return d;
-    },
-    convertToInput: function(t) {
-        t.setHours(t.getHours() + this.duration[0]);
-        t.setMinutes(t.getMinutes() + this.duration[1]);
-        t.setSeconds(t.getSeconds() + this.duration[2]);
-        var a = {
-            y: t.getFullYear(),
-            m: t.getMonth() + 1,
-            d: t.getDate(),
-            time: t.toTimeString().split(' ')[0],
-            ms: t.getMilliseconds()
+        const scheduleCommand = () => {
+            if (!confirm || !window.Timing) return;
+            localStorage.setItem('CS.offset', offset.value || '50');
+            confirm.classList.add('btn-disabled');
+            schedule.disabled = true;
+            const attack = new Date(time.value).getTime() - durationMs;
+            const delay = Math.max(0, attack - Timing.getCurrentServerTime() + Number(offset.value || 0));
+            setTimeout(() => confirm.click(), delay);
         };
-        if (a.m < 10) a.m = '0' + a.m;
-        if (a.d < 10) a.d = '0' + a.d;
-        if (a.ms < 100) a.ms = '0' + a.ms;
-        if (a.ms < 10) a.ms = '00' + a.ms;
-        return a.y + '-' + a.m + '-' + a.d + 'T' + a.time + '.' + a.ms;
-    },
-    addGlobalStyle: function(css) {
-        var head, style;
-        head = document.getElementsByTagName('head')[0];
-        if (!head) return;
-        style = document.createElement('style');
-        style.type = 'text/css';
-        style.innerHTML = css;
-        head.appendChild(style);
-    }
-};
-CommandSender.addGlobalStyle('#CStime, #CSoffset {font-size: 9pt;font-family: Verdana,Arial;}#CSbutton, #popupBtn {float:right;margin-left:5px;}');
-var a = setInterval(function(){
-    if (document.getElementById('command-data-form') && jQuery) {
-        CommandSender.init();
-        clearInterval(a);
-    }
-}, 1);
+
+        schedule.addEventListener('click', scheduleCommand);
+        form.querySelector('#popupBtn').addEventListener('click', () => {
+            const value = window.prompt('Ziel-Uhrzeit (HH:MM:SS oder HH:MM:SS.sss):', time.value.slice(11));
+            if (value === null) return;
+            const match = value.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
+            if (!match || +match[1] > 23 || +match[2] > 59 || +match[3] > 59) return window.alert('Bitte eine gültige Uhrzeit eingeben.');
+            const target = new Date(time.value);
+            target.setHours(+match[1], +match[2], +match[3], +(match[4] || '').padEnd(3, '0'));
+            time.value = inputValue(target);
+            scheduleCommand();
+        });
+    };
+
+    document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', init, { once: true }) : init();
+})();
