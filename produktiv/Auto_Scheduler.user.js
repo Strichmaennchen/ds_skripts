@@ -3,6 +3,8 @@
 // @version      1.4.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
+// @description  Ermöglicht das Versenden eines Befehls auf eine vorher definierte Ankunftszeit (verboten, bannable)
+// @author       Orginalversion?, Strichmaennchen
 // @match        https://*.die-staemme.de/game.php?*&screen=place*&try=confirm
 // @grant        none
 // ==/UserScript==
@@ -85,9 +87,14 @@
             return date;
         };
 
+        const showError = message => {
+            if (window.UI?.ErrorMessage) window.UI.ErrorMessage(message);
+            else window.alert(message);
+        };
+
         const schedule = (arrival, selectedButton) => {
             if (!arrival || Number.isNaN(arrival.getTime()) || !confirm || !window.Timing || buttons[0].disabled || buttons[1].disabled) return;
-            if (arrival.getTime() <= Date.now()) return window.alert('Die Uhrzeit liegt bereits in der Vergangenheit.');
+            if (arrival.getTime() <= Date.now()) return showError('Die Uhrzeit liegt bereits in der Vergangenheit.');
             const value = Number(offset.value || 50);
             localStorage.setItem('CS.offset', value);
             selectedButton.classList.add('selected');
@@ -119,7 +126,7 @@
         buttons[1].addEventListener('click', () => {
             const arrival = parseText(text.value);
             if (arrival) schedule(arrival, buttons[1]);
-            else window.alert('Ungültiges Zeitformat.');
+            else showError('Ungültiges Zeitformat.');
         });
     };
 

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      3.0.12
+// @version      3.0.13
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -2920,6 +2920,12 @@
                   originalTable
             .order();
 
+            const sendTimeColumn =
+                  headers.findIndex(title =>
+                      title === 'Send time' ||
+                      title === 'Abschickzeit'
+                  );
+
             if (
                 !Array.isArray(
                     options.columns
@@ -3002,7 +3008,9 @@
                 PAGE_SIZE;
 
             options.order =
-                currentOrder;
+                  sendTimeColumn >= 0
+                  ? [[sendTimeColumn, 'asc']]
+                  : currentOrder;
 
             options.lengthMenu = [
                 [
