@@ -31,6 +31,7 @@
             .CS-scheduler-input:focus { border-color: #4b8f29; outline: 2px solid rgba(75, 143, 41, .2); }
             .CS-scheduler-button { min-width: 82px; margin-left: auto; }
             .CS-scheduler-button.selected { border-color: #aaa !important; background: #c3d8b8 !important; box-shadow: none; color: #555; opacity: 1; }
+            .CS-scheduler-button.selected:hover:disabled { border-color: #aaa !important; background: #c3d8b8 !important; background-image: none !important; box-shadow: none !important; color: #555 !important; opacity: 1 !important; filter: none !important; }
             #CStime, #CStext { flex: 1 1 auto; min-width: 0; }
             #CSoffset { flex: 0 0 100px; }
         `;
