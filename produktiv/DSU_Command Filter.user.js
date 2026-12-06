@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      3.0.18
+// @version      1.0.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -1074,16 +1074,10 @@
             }
 
             if (filter.isSelect) {
-                LOCAL_TABLE
-                    .column(
-                    filter.columnIndex
-                )
-                    .search(
-                    `^${escapeRegex(
-                        filter.value
-                    )}$`,
-                    true,
-                    false
+                applyDropdownColumnSearch(
+                    LOCAL_TABLE,
+                    filter.columnIndex,
+                    filter.value
                 );
 
                 continue;
@@ -2869,33 +2863,74 @@
                 const value =
                       select.value.trim();
 
-                if (!value) {
-                    dataTable
-                        .column(
-                        columnIndex
-                    )
-                        .search('')
-                        .draw();
+                applyDropdownColumnSearch(
+                    dataTable,
+                    columnIndex,
+                    value
+                );
 
-                    return;
-                }
-
-                dataTable
-                    .column(
-                    columnIndex
-                )
-                    .search(
-                    `^${escapeRegex(
-                        value
-                    )}$`,
-                    true,
-                    false
-                )
-                    .draw();
+                dataTable.draw();
             }
         );
 
         return select;
+    }
+
+
+    function applyDropdownColumnSearch(
+    dataTable,
+     columnIndex,
+     value
+    ) {
+        const column =
+              dataTable.column(columnIndex);
+
+        if (!value) {
+            column.search('');
+            return;
+        }
+
+        const dataTableMajorVersion =
+              Number.parseInt(
+                  jQuery.fn.dataTable?.version || '1',
+                  10
+              );
+
+        if (dataTableMajorVersion >= 2) {
+            const normalizedValue =
+                  normalizeDropdownSearchValue(value);
+
+            column.search(
+                searchValue =>
+                    normalizeDropdownSearchValue(
+                        searchValue
+                    ) === normalizedValue
+            );
+            return;
+        }
+
+        column.search(
+            `^${escapeRegex(value)}$`,
+            true,
+            false
+        );
+    }
+
+
+    function normalizeDropdownSearchValue(value) {
+        const text =
+              String(value ?? '').trim();
+
+        const normalizeDiacritics =
+              jQuery.fn.dataTable?.util?.diacritics;
+
+        if (typeof normalizeDiacritics === 'function') {
+            return normalizeDiacritics(text);
+        }
+
+        return text
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
     }
 
 
