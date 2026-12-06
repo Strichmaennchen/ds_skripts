@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      3.0.14
+// @version      3.0.15
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -1367,7 +1367,18 @@
             return;
         }
 
-        window.jQuery(massDestroy)
+        const massDestroyControl =
+              window.jQuery(massDestroy);
+
+        if (
+            typeof massDestroyControl.confirmation ===
+                'function' &&
+            !massDestroyControl.data('bs.confirmation')
+        ) {
+            massDestroyControl.confirmation();
+        }
+
+        massDestroyControl
             .off('confirmed')
             .on(
                 'confirmed.bs.confirmation.tmAttackFilter',
@@ -1730,6 +1741,20 @@
 
         const actionText =
               getActionText(settings);
+
+        const requestMethod =
+              String(
+                  settings?.type ||
+                  settings?.method ||
+                  'GET'
+              ).toUpperCase();
+
+        if (
+            ['GET', 'HEAD', 'OPTIONS']
+                .includes(requestMethod)
+        ) {
+            return;
+        }
 
         const isDeleteAction =
               /destroy|delete|remove/.test(
