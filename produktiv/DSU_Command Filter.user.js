@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      3.0.15
+// @version      3.0.18
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -73,6 +73,7 @@
     let refreshRunning = false;
     let toolbarObserver = null;
     let liveSyncTimer = null;
+    let liveSyncPending = false;
 
 
     // ==================================================
@@ -195,6 +196,7 @@
                 border: 1px solid #aeb8c4;
                 border-radius: 4px;
 
+                background: #fff;
                 color: #2f3e50;
 
                 font-size: 13px;
@@ -203,10 +205,6 @@
                 cursor: pointer;
 
                 white-space: nowrap;
-            }
-
-            #${RESET_BUTTON_ID} {
-                background: #fff;
             }
 
             #${TOOLBAR_ID}.tm-loading {
@@ -964,6 +962,10 @@
 
         } finally {
             refreshRunning = false;
+
+            if (liveSyncPending) {
+                scheduleLiveServerSync();
+            }
         }
     }
 
@@ -1487,6 +1489,60 @@
     }
 
 
+    function applySubmittedUnitEdit(settings) {
+        const match =
+              String(settings?.url || '')
+                .match(/\/attackListItem\/(\d+)/);
+
+        if (!match || !LOCAL_TABLE) {
+            return false;
+        }
+
+        const formData =
+              settings.data instanceof URLSearchParams
+              ? settings.data
+              : new URLSearchParams(
+                  String(settings.data ?? '')
+              );
+
+        const unitCode =
+              formData.get('slowest_unit');
+
+        if (unitCode === null) {
+            return false;
+        }
+
+        const row =
+              LOCAL_TABLE.row(
+                  `#${normalizeAttackId(match[1])}`
+              );
+
+        if (!row.length) {
+            return false;
+        }
+
+        const rowData = row.data();
+
+        rowData.slowest_unit =
+            resolveDropdownFilterValue(
+                'Unit',
+                unitCode
+            );
+
+        rowData.DT_RowData = {
+            ...(rowData.DT_RowData || {}),
+            slowest_unit: Number(unitCode)
+        };
+
+        row.data(rowData);
+        LOCAL_TABLE.draw(false);
+        applyIdsToCurrentRows();
+        updateToolbarCounts();
+
+        return true;
+    }
+
+
     function removeLocalRows(ids) {
         if (!LOCAL_TABLE) {
             return false;
@@ -1517,12 +1573,21 @@
 
 
     function scheduleLiveServerSync() {
+        liveSyncPending = true;
+
         window.clearTimeout(
             liveSyncTimer
         );
 
         liveSyncTimer =
             window.setTimeout(() => {
+                liveSyncTimer = null;
+
+                if (refreshRunning) {
+                    return;
+                }
+
+                liveSyncPending = false;
                 refreshAttackPlan(true);
             }, 250);
     }
@@ -1548,6 +1613,10 @@
 
         const url =
               String(settings.url || '');
+
+        if (method === 'patch') {
+            applySubmittedUnitEdit(settings);
+        }
 
         if (
             method === 'delete' &&
@@ -2133,32 +2202,19 @@
                 ?.split('#')[0];
 
                 if (fileName) {
+                    let decodedFileName = fileName;
+
                     try {
-                        return decodeURIComponent(
-                            fileName
-                        )
-                            .replace(
-                            /\.[^.]+$/,
-                            ''
-                        )
-                            .replace(
-                            /[_-]+/g,
-                            ' '
-                        )
-                            .trim();
+                        decodedFileName =
+                            decodeURIComponent(fileName);
 
                     } catch {
-                        return fileName
-                            .replace(
-                            /\.[^.]+$/,
-                            ''
-                        )
-                            .replace(
-                            /[_-]+/g,
-                            ' '
-                        )
-                            .trim();
                     }
+
+                    return decodedFileName
+                        .replace(/\.[^.]+$/, '')
+                        .replace(/[_-]+/g, ' ')
+                        .trim();
                 }
             }
         }
@@ -2211,32 +2267,50 @@
     }
 
 
-    function createDropdownFromSource(
-    configuration
-    ) {
-        if (
-            !configuration ||
-            !configuration.selector
-        ) {
+    function getDropdownSource(configuration) {
+        if (!configuration?.selector) {
             return null;
         }
 
         const sources =
               Array.from(
-                  document
-                  .querySelectorAll(
+                  document.querySelectorAll(
                       configuration.selector
                   )
               );
 
+        return sources.find(
+            element => !element.closest('#editItemForm')
+        ) || sources[0] || null;
+    }
+
+
+    function resolveDropdownFilterValue(title, value) {
+        const filterValue =
+              extractFilterValue(value);
+
         const source =
-              sources.find(
-                  element =>
-                  !element.closest(
-                      '#editItemForm'
-                  )
-              ) ||
-              sources[0];
+              getDropdownSource(
+                  DROPDOWN_FILTER_COLUMNS[title]
+              );
+
+        const option =
+              Array.from(source?.options || [])
+                .find(sourceOption =>
+                    sourceOption.value === filterValue
+                );
+
+        return option?.textContent
+            .replace(/\s+/g, ' ')
+            .trim() || filterValue;
+    }
+
+
+    function createDropdownFromSource(
+    configuration
+    ) {
+        const source =
+              getDropdownSource(configuration);
 
         if (!source) {
             return null;
@@ -2617,7 +2691,8 @@
                         type ===
                         'filter'
                     ) {
-                        return extractFilterValue(
+                        return resolveDropdownFilterValue(
+                            title,
                             renderedValue
                         );
                     }
