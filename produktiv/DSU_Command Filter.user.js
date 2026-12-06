@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      3.0.13
+// @version      3.0.14
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -1328,6 +1328,97 @@
         } catch (error) {
             // Seitenvariable ist möglicherweise nicht beschreibbar.
         }
+
+        installSelectionAndDeleteBridge();
+    }
+
+
+    function installSelectionAndDeleteBridge() {
+        const selectAll =
+              document.querySelector(
+                  `${TABLE_SELECTOR} .selectAll`
+              );
+
+        if (selectAll && window.jQuery) {
+            window.jQuery(selectAll)
+                .off('click')
+                .on(
+                    'click.tmAttackFilter',
+                    function () {
+                        if (this.checked) {
+                            LOCAL_TABLE
+                                .rows()
+                                .select();
+                        } else {
+                            LOCAL_TABLE
+                                .rows()
+                                .deselect();
+                        }
+                    }
+                );
+        }
+
+        const massDestroy =
+              document.querySelector(
+                  `${TABLE_SELECTOR} .confirm-massDestroy`
+              );
+
+        if (!massDestroy || !window.jQuery) {
+            return;
+        }
+
+        window.jQuery(massDestroy)
+            .off('confirmed')
+            .on(
+                'confirmed.bs.confirmation.tmAttackFilter',
+                function () {
+                    const ids = [];
+
+                    LOCAL_TABLE
+                        .rows({ selected: true })
+                        .data()
+                        .each(row => {
+                            const id =
+                                  normalizeAttackId(
+                                      row.id
+                                  );
+
+                            if (id) {
+                                ids.push(id);
+                            }
+                        });
+
+                    const route =
+                          window.location.pathname
+                        .match(
+                            /\/attackPlanner\/(\d+)\/edit\/([^/]+)/
+                        );
+
+                    if (!ids.length || !route || !window.axios) {
+                        return;
+                    }
+
+                    window.axios
+                        .delete(
+                            '/tools/attackPlanner/' +
+                            'attackListItem/massDestroy',
+                            {
+                                data: {
+                                    id: route[1],
+                                    key: decodeURIComponent(
+                                        route[2]
+                                    ),
+                                    ids
+                                }
+                            }
+                        )
+                        .catch(error => {
+                            setToolbarError(
+                                `Fehler beim Löschen: ${error.message}`
+                            );
+                        });
+                }
+            );
     }
 
 
@@ -1691,6 +1782,13 @@
             LOCAL_TABLE.draw(false);
             applyIdsToCurrentRows();
             updateToolbarCounts();
+        }
+
+        if (
+            /attackListItem|multiedit|destroy|clear|sendattack|title\//i
+                .test(actionText)
+        ) {
+            scheduleLiveServerSync();
         }
     }
 
