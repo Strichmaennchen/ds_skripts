@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      1.0.0
+// @version      1.0.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -24,6 +24,7 @@
     const TOOLBAR_ID = 'tm-attack-filter-toolbar';
     const LOADED_COUNT_ID = 'tm-loaded-count';
     const FILTERED_COUNT_ID = 'tm-filtered-count';
+    const SELECTED_COUNT_ID = 'tm-selected-count';
     const GLOBAL_SEARCH_ID = 'tm-global-search';
     const RESET_BUTTON_ID = 'tm-reset-filters';
     const STYLE_ID = 'tm-attack-filter-style';
@@ -137,9 +138,26 @@
             #${TOOLBAR_ID} .tm-count {
                 display: inline-flex;
                 align-items: center;
+                flex: 0 0 auto;
 
                 min-height: 32px;
 
+                white-space: nowrap;
+            }
+
+            #${TOOLBAR_ID} .tm-count-group {
+                display: inline-flex;
+                align-items: center;
+                flex: 0 0 auto;
+                flex-wrap: nowrap;
+                gap: 8px;
+                min-height: 32px;
+                white-space: nowrap;
+            }
+
+            #${TOOLBAR_ID} .tm-count-separator {
+                flex: 0 0 auto;
+                opacity: 0.65;
                 white-space: nowrap;
             }
 
@@ -149,6 +167,10 @@
             }
 
             #${FILTERED_COUNT_ID} {
+                min-width: 145px;
+            }
+
+            #${SELECTED_COUNT_ID} {
                 min-width: 145px;
             }
 
@@ -254,6 +276,13 @@
 
                 #${TOOLBAR_ID} .tm-toolbar-spacer {
                     display: none;
+                }
+
+                #${TOOLBAR_ID} .tm-count-group {
+                    flex: 1 1 100%;
+                    max-width: 100%;
+                    min-width: 0;
+                    overflow-x: auto;
                 }
 
                 #${TOOLBAR_ID} .tm-global-search-group {
@@ -398,6 +427,40 @@
         filteredCount.textContent =
             '0 Angriffe gefiltert';
 
+        const selectedCount =
+              document.createElement('span');
+
+        selectedCount.id = SELECTED_COUNT_ID;
+        selectedCount.className = 'tm-count';
+        selectedCount.textContent = '0 Zeilen ausgewählt';
+
+        const countGroup =
+              document.createElement('div');
+
+        countGroup.className = 'tm-count-group';
+
+        const firstSeparator =
+              document.createElement('span');
+
+        firstSeparator.className = 'tm-count-separator';
+        firstSeparator.textContent = '·';
+        firstSeparator.setAttribute('aria-hidden', 'true');
+
+        const secondSeparator =
+              document.createElement('span');
+
+        secondSeparator.className = 'tm-count-separator';
+        secondSeparator.textContent = '·';
+        secondSeparator.setAttribute('aria-hidden', 'true');
+
+        countGroup.append(
+            loadedCount,
+            firstSeparator,
+            filteredCount,
+            secondSeparator,
+            selectedCount
+        );
+
 
         // --------------------------------------------------
         // Flexibler Abstand
@@ -474,8 +537,7 @@
         );
 
         toolbar.append(
-            loadedCount,
-            filteredCount,
+            countGroup,
             spacer,
             searchGroup,
             resetButton
@@ -624,11 +686,19 @@
         const filteredCount =
               document.getElementById(FILTERED_COUNT_ID);
 
+        const selectedCountElement =
+              document.getElementById(SELECTED_COUNT_ID);
+
         const resetButton =
               document.getElementById(RESET_BUTTON_ID);
 
         const info =
               LOCAL_TABLE.page.info();
+
+                const selectedCount =
+              LOCAL_TABLE
+                .rows({ selected: true })
+                .count();
 
         toolbar?.classList.remove(
             'tm-loading',
@@ -646,7 +716,18 @@
         if (filteredCount) {
             filteredCount.textContent =
                 `${info.recordsDisplay.toLocaleString('de-DE')} ` +
-                `Angriffe gefiltert`;
+                'Angriffe gefiltert';
+        }
+
+        if (selectedCountElement) {
+                        const selectedLabel =
+                                    selectedCount === 1
+                                    ? 'Zeile ausgewählt'
+                                    : 'Zeilen ausgewählt';
+
+            selectedCountElement.textContent =
+                                `${selectedCount.toLocaleString('de-DE')} ` +
+                                selectedLabel;
         }
 
         if (resetButton) {
@@ -3313,6 +3394,17 @@
 
                     updateToolbarCounts();
                 }
+            );
+
+            LOCAL_TABLE
+                .off(
+                'select.dt.tmAttackFilter ' +
+                'deselect.dt.tmAttackFilter'
+            )
+                .on(
+                'select.dt.tmAttackFilter ' +
+                'deselect.dt.tmAttackFilter',
+                updateToolbarCounts
             );
 
             addColumnFilters(
