@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Auto_Raussteller
-// @version      1.0.0
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS_Raussteller.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS_Raussteller.user.js
+// @name         Auto: Raussteller
+// @version      1.0.1
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
 // @description  Stellt Truppen in angegriffenen Dörfern automatisch raus und bricht die Angriffe ab.
 // @include      https://*.die-staemme.de/game.php?*

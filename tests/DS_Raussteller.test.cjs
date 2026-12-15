@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../produktiv/DS_Raussteller.user.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../produktiv/Auto_Raussteller.user.js'), 'utf8');
 const section = (start, end) => source.slice(
   source.indexOf(`  function ${start}(`),
   source.indexOf(`  function ${end}(`)
