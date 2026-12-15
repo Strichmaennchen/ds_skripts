@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Command Filter
-// @version      1.0.1
+// @version      1.0.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Command%20Filter.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -18,7 +18,7 @@
 
     const PAGE_SIZE = 200;
     const MAX_PAGES = 1000;
-    const PROGRESS_FALLBACK_TOTAL = 2000;
+    const PROGRESS_FALLBACK_TOTAL = 0;
     const FILTER_DELAY = 200;
 
     const TOOLBAR_ID = 'tm-attack-filter-toolbar';

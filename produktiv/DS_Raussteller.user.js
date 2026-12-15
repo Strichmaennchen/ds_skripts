@@ -1,104 +1,29 @@
 // ==UserScript==
-// @name        DS_Raussteller
-// @namespace   de.die-staemme
-// @version     0.3.8
-// @description Stellt Truppen in angegriffenen Dörfern automatisch raus, und bricht die Angriffe ab.
-// @grant       GM_getValue
-// @grant       GM_setValue
-// @grant       unsafeWindow
-// @match       https://*.die-staemme.de/game.php?
-// @include     https://*.die-staemme.de/game.php?*screen=overview_villages*mode=incomings*
-// @include     https://*.die-staemme.de/game.php?*mode=imcommings*screen=overview_villages
-// @include     https://*.die-staemme.de/game.php?*screen=place*
-// @include     https://*.die-staemme.de/game.php?*screen=place*try=confirm*
-// @include     https://*.die-staemme.de/game.php?*screen=info_command*
-// @include     https://*.die-staemme.de/game.php?*
-// @exclude     https://*.die-staemme.de/game.php?*subtype=supports*
-// @copyright   2016+, the stabel, git, gitnik
+// @name         Auto_Raussteller
+// @version      1.0.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DS_Raussteller.user.js
+// @match        https://*.die-staemme.de/game.php?
+// @description  Stellt Truppen in angegriffenen Dörfern automatisch raus und bricht die Angriffe ab.
+// @include      https://*.die-staemme.de/game.php?*
+// @exclude      https://*.die-staemme.de/game.php?*subtype=supports*
 // ==/UserScript==
 
-/*
- * V 0.1: Beginn der Implementierung
- * V 0.2: Unabhängigkeit von site reload. Timungen per
- * V 0.3: Truppenvorlagen für Rausstellen -> Fakeschutz
- * V 0.3.3: UV support
- * V 0.3.5: Bugfixes
- * V 0.3.6: Filter für Angriffe, Icon für rausgestellte Angriffe
- * V 0.3.7: Fix für Filter Text (Naming and null values)
- */
-
-var _version = "0.3.7";
-var _Anleitungslink = "http://blog.ds-kalation.de/?p=68";
-var _UpdateLink = "https://github.com/st4bel/DS_Raussteller/releases";
-
-var _config = {
-  running: "false",
-  debug: "false",
-  umbennenung: "---",
-  filter_text: "",
-  units: "no_archer",
-  rereadtime: 20,
-  criticaltime: 30,
-  frontbuffer: 2,
-  backbuffer: 2,
-};
-var _units = {
-  normal: [
-    "spear",
-    "sword",
-    "axe",
-    "archer",
-    "spy",
-    "light",
-    "marcher",
-    "heavy",
-    "ram",
-    "catapult",
-    "knight",
-    "snob",
-  ],
-  no_archer: [
-    "spear",
-    "sword",
-    "axe",
-    "spy",
-    "light",
-    "heavy",
-    "ram",
-    "catapult",
-    "knight",
-    "snob",
-  ],
-  no_knight: [
-    "spear",
-    "sword",
-    "axe",
-    "archer",
-    "spy",
-    "light",
-    "marcher",
-    "heavy",
-    "ram",
-    "catapult",
-    "snob",
-  ],
-  no_archer_knight: [
-    "spear",
-    "sword",
-    "axe",
-    "spy",
-    "light",
-    "heavy",
-    "ram",
-    "catapult",
-    "snob",
-  ],
-};
 $(function () {
-  var storage = localStorage;
-  var storagePrefix = "raussteller_v0.3.1+_";
+  const DEFAULT_CONFIG = {
+    running: "false",
+    debug: "false",
+    filters: { logic: "and", rules: [] },
+    rereadtime: 20,
+    frontbuffer: 2,
+    backbuffer: 2,
+  };
+  const storage = localStorage;
+  const storagePrefix = "raussteller_v0.3.1+_";
+  let groupCatalogPromise;
+  let groupCatalogExpiresAt = 0;
+  let villageGroupsPromise;
+  let villageGroupsExpiresAt = 0;
   //Speicherfunktionen
   function storageGet(key, defaultValue) {
     var value = storage.getItem(storagePrefix + key);
@@ -107,186 +32,250 @@ $(function () {
   function storageSet(key, val) {
     storage.setItem(storagePrefix + key, val);
   }
-  storageSet("auto_run", storageGet("auto_run", "false"));
-  var s = { 0: { x: 500, y: 500 } };
-  storageSet("target_list", storageGet("target_list", JSON.stringify(s)));
-  storageSet("config", storageGet("config", JSON.stringify(_config)));
-  s = { 0: 0 };
-  storageSet("timestamp", storageGet("timestamp", JSON.stringify(s)));
+  function getServerNow() {
+    const now = window.Timing?.getCurrentServerTime();
+    if (!Number.isFinite(now)) throw new Error("Spielzeit ist nicht verfügbar.");
+    return now;
+  }
+  storageSet("target_list", storageGet("target_list", JSON.stringify({ 0: { x: 500, y: 500 } })));
+  storageSet("config", storageGet("config", JSON.stringify(DEFAULT_CONFIG)));
+  storageSet("timestamp", storageGet("timestamp", JSON.stringify({ 0: 0 })));
   storageSet("incs", storageGet("incs", "{}"));
-  s = {
-    0: [
-      { koords: { x: 0, y: 0 }, start: 0, end: 0, inc_id: [0], flag: "false" },
-    ],
-  };
-  storageSet("planned_atts", storageGet("planned_atts", JSON.stringify(s)));
-  storageSet("template", storageGet("template", ""));
+  storageSet("planned_atts", storageGet("planned_atts", JSON.stringify({
+    0: [{ koords: { x: 0, y: 0 }, start: 0, end: 0, inc_id: [0], flag: "false" }],
+  })));
+  storage.removeItem(storagePrefix + "template");
+
+  const config = { ...DEFAULT_CONFIG, ...JSON.parse(storageGet("config")) };
+  config.filters = config.filters && Array.isArray(config.filters.rules)
+    ? { logic: config.filters.logic === "or" ? "or" : "and", rules: config.filters.rules }
+    : {
+        logic: "and",
+        rules: config.filter_text
+          ? [{ field: "text", operator: "contains", value: config.filter_text }]
+          : [],
+      };
+  delete config.filter_text;
+      delete config.criticaltime;
+  delete config.units;
+  storageSet("config", JSON.stringify(config));
+
+  async function loadGroupCatalog() {
+    if (!groupCatalogPromise || Date.now() >= groupCatalogExpiresAt) {
+      groupCatalogPromise = (async () => {
+        const url = TribalWars.buildURL("GET", "groups", { ajax: "load_group_menu" });
+        const response = await fetch(url, { credentials: "include" });
+        if (!response.ok) throw new Error("Gruppenliste konnte nicht geladen werden.");
+        const data = await response.json();
+        const groups = (data.result || [])
+          .filter(group => group.type !== "separator" && group.group_id != null)
+          .map(group => ({ id: String(group.group_id), name: group.name, type: group.type }));
+        groupCatalogExpiresAt = Date.now() + 5 * 60 * 1000;
+        return groups;
+      })().catch(error => {
+        groupCatalogPromise = null;
+        throw error;
+      });
+    }
+    return groupCatalogPromise;
+  }
+
+  async function loadVillageGroups() {
+    if (!villageGroupsPromise || Date.now() >= villageGroupsExpiresAt) {
+      villageGroupsPromise = (async () => {
+        const groups = await loadGroupCatalog();
+        const isUngrouped = group => /ungrouped|no group|ohne gruppe|keine gruppe/i.test(`${group.type} ${group.name}`);
+        const isAllVillages = group => /^(all|alle|all villages|alle dörfer)$/i.test(group.name.trim()) ||
+          (group.id === "0" && !isUngrouped(group));
+        const ungroupedGroup = groups.find(isUngrouped);
+        const allVillagesGroup = groups.find(isAllVillages);
+        const namedGroups = groups.filter(group => !isUngrouped(group) && !isAllVillages(group));
+        const groupsToLoad = [...namedGroups];
+        if (ungroupedGroup) groupsToLoad.push(ungroupedGroup);
+        if (allVillagesGroup) groupsToLoad.push(allVillagesGroup);
+
+        const villageIdsByGroup = new Map();
+        const loadGroupVillages = async group => {
+          const url = TribalWars.buildURL("GET", "overview_villages", {
+            mode: "combined",
+            group: group.id,
+          });
+          const response = await fetch(url, { credentials: "include" });
+          if (!response.ok) throw new Error(`Dörfer der Gruppe „${group.name}“ konnten nicht geladen werden.`);
+          const html = await response.text();
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const villageIds = new Set(
+            [...doc.querySelectorAll("#combined_table .quickedit-vn[data-id]")]
+              .map(element => element.getAttribute("data-id"))
+          );
+          villageIdsByGroup.set(group.id, villageIds);
+        };
+        for (let index = 0; index < groupsToLoad.length; index += 4) {
+          await Promise.all(groupsToLoad.slice(index, index + 4).map(loadGroupVillages));
+        }
+
+        const groupIdsByVillage = new Map();
+        for (const group of namedGroups) {
+          for (const villageId of villageIdsByGroup.get(group.id) || []) {
+            if (!groupIdsByVillage.has(villageId)) groupIdsByVillage.set(villageId, new Set());
+            groupIdsByVillage.get(villageId).add(group.id);
+          }
+        }
+
+        let ungroupedVillageIds = ungroupedGroup
+          ? villageIdsByGroup.get(ungroupedGroup.id)
+          : null;
+        if (!ungroupedVillageIds && allVillagesGroup) {
+          ungroupedVillageIds = new Set(villageIdsByGroup.get(allVillagesGroup.id) || []);
+          for (const villageId of groupIdsByVillage.keys()) ungroupedVillageIds.delete(villageId);
+        }
+
+        villageGroupsExpiresAt = Date.now() + 5 * 60 * 1000;
+        return { groups: namedGroups, groupIdsByVillage, ungroupedVillageIds };
+      })().catch(error => {
+        villageGroupsPromise = null;
+        throw error;
+      });
+    }
+    return villageGroupsPromise;
+  }
 
   add_log("init_UI");
   var autoRun = JSON.parse(storageGet("config")).running === "true";
   init_UI();
   if (autoRun) {
+    const screen = getPageAttribute("screen");
+    const runId = getPageAttribute("raus");
     if (
-      getPageAttribute("screen") == "overview_villages" &&
+      screen == "overview_villages" &&
       getPageAttribute("mode") == "incomings"
     ) {
       onOverview();
     } else if (
-      getPageAttribute("screen") == "place" &&
-      getPageAttribute("raus") == "1"
-    ) {
-      onPlaceSend();
-    } else if (
-      getPageAttribute("screen") == "place" &&
+      screen == "place" &&
       getPageAttribute("try") == "confirm"
     ) {
       onConfirm();
     } else if (
-      getPageAttribute("screen") == "info_command" &&
-      getPageAttribute("raus") == "1"
+      screen == "place" &&
+      runId !== "0" &&
+      !["submitted", "true"].includes(getPlannedAttackStatus(runId))
+    ) {
+      onPlaceSend();
+    } else if (
+      screen == "info_command" &&
+      runId !== "0"
     ) {
       onInfoCommand();
-    } else if (getPageAttribute("screen") == "place") {
+    } else if (screen == "place") {
       onPlaceCancel();
     }
   }
-  if (
-    getPageAttribute("screen") == "place" &&
-    getPageAttribute("mode") == "templates"
-  ) {
-    onTemplateOverview();
-  }
-  function onTemplateOverview() {
-    add_log("onTemplateOverview");
-    //adding template_UI
-    var verify_button = $("#template_button");
-    $("<input>")
-      .attr("class", "btn")
-      .attr("value", "Für Raussteller benutzen")
-      .attr("type", "button")
-      .insertAfter(verify_button)
-      .click(function () {
-        var template_id = $(
-          "a",
-          $("li.selected", $("#troop_template_list"))
-        ).attr("href");
-        var template_name = $(
-          "a",
-          $("li.selected", $("#troop_template_list"))
-        ).text();
-        if (template_id.split("#")[1] == "") {
-          //return if in "create Template"
-          add_log("not in viable template");
-          return;
-        }
-        add_log("set template to: " + template_name + template_id);
-        storageSet("template", template_name + template_id);
-      });
-  }
   function onOverview() {
     add_log("onOverview");
-    var table = $("#incomings_table");
-    var rows = $("tr", table).slice(1);
-    var row;
-    var current = -1;
-    var config = JSON.parse(storageGet("config"));
+    const table = $("#incomings_table");
+    let current = -1;
+    let lastTickError = "";
+    const prepareLeadMs = 15000;
 
-    (function tick() {
+    (async function tick() {
       if (!autoRun) {
         add_log("'Raussteller' not running..");
         return;
       }
       try {
+          const config = JSON.parse(storageGet("config"));
           current = current > 1000 ? 1 : current + 1;
           add_log("tick #" + current);
-          readNextIncs();
+          await readNextIncs();
           deleteOldIncs();
-          //geplante Atts ausführen, wenn in den Nächsten 1,5 Ticks fällig
-          var planned_atts = JSON.parse(storageGet("planned_atts"));
+          planAtts();
+          const plannedAttacks = JSON.parse(storageGet("planned_atts"));
           add_log("handling planned atts...");
-          for (var v_id in planned_atts) {
-            for (var i = 0; i < planned_atts[v_id].length; i++) {
+          for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
+            for (let i = 0; i < attacks.length; i++) {
+              const plannedAttack = attacks[i];
+              if (["preparing", "sending"].includes(plannedAttack.flag) &&
+                  Date.now() - plannedAttack.statusAt > 120000) {
+                plannedAttack.flag = "false";
+                delete plannedAttack.statusAt;
+              }
+              const schedule = getAttackSchedule(plannedAttack, config);
               add_log(
                 "v_id: " +
-                  v_id +
+                  villageId +
                   ", i: " +
                   i +
                   ", if(time): " +
-                  (planned_atts[v_id][i].start <
-                    Date.now() +
-                      (config.criticaltime + 2 * config.frontbuffer) * 1000) +
+                  (schedule.launchAt <= getServerNow() + prepareLeadMs) +
                   ", if(flag): " +
-                  (planned_atts[v_id][i].flag !== "true")
+                  (plannedAttack.flag !== "true")
               );
               if (
-                planned_atts[v_id][i].start <
-                  Date.now() +
-                    (config.criticaltime + 2 * config.frontbuffer) * 1000 &&
-                planned_atts[v_id][i].flag !== "true"
+                schedule.launchAt <= getServerNow() + prepareLeadMs &&
+                !["true", "preparing", "sending", "submitted"].includes(plannedAttack.flag)
               ) {
-                //innerhalb der nächsten criticaltime
                 add_log("prepare new att...");
-                //angriff vorbereiten und öffnen
-                //script arbeitet auf allen anderen Seiten mit der localStorage variable "timestamp"
-                var timestamp = JSON.parse(storageGet("timestamp"));
-                timestamp[v_id] = {
-                  start: planned_atts[v_id][i].start - config.frontbuffer * 1000,
-                  cancel:
-                    Math.floor(
-                      (planned_atts[v_id][i].start -
-                        config.frontbuffer * 1000 +
-                        planned_atts[v_id][i].end +
-                        config.backbuffer * 1000) /
-                        2
-                    ) + 1000,
+                const runId = plannedAttack.runId ||
+                  `${villageId}_${plannedAttack.start}_${plannedAttack.inc_id?.[0] || i}`;
+                plannedAttack.runId = runId;
+                const timestamp = JSON.parse(storageGet("timestamp"));
+                timestamp[runId] = {
+                  villageId,
+                  start: schedule.launchAt + config.frontbuffer * 1000,
+                  cancel: schedule.cancelAt,
+                  returnAt: schedule.returnAt,
                 };
                 storageSet("timestamp", JSON.stringify(timestamp));
 
                 // if UV
-                var uv = "";
+                let uv = "";
                 if (getPageAttribute("t") != "0") {
                   uv = "t=" + getPageAttribute("t") + "&";
                 }
 
-                var link =
+                const link =
                   "/game.php?" +
                   uv +
                   "village=" +
-                  v_id +
+                  villageId +
                   "&screen=place&x=" +
-                  planned_atts[v_id][i].koords.x +
+                  plannedAttack.koords.x +
                   "&y=" +
-                  planned_atts[v_id][i].koords.y +
-                  "&raus=1";
+                  plannedAttack.koords.y +
+                  "&raus=" + encodeURIComponent(runId);
 
-                var win = window.open(link, "_blank");
+                const win = window.open(link, "_blank");
                 if (!win) {
+                  if (plannedAttack.flag !== "blocked") {
                     window.alert("Popup blocked! Could not open tab. Please allow popups for this website.");
+                  }
+                  plannedAttack.flag = "blocked";
+                  add_log("Popup blocked; will retry opening the attack.");
+                } else {
+                  plannedAttack.flag = "preparing";
+                  plannedAttack.statusAt = Date.now();
+                  plannedAttack.cancelAt = schedule.cancelAt;
+                  plannedAttack.returnAt = schedule.returnAt;
                 }
-                //angriff aus planned_atts löschen!
-                planned_atts[v_id][i].flag = "true"; //gibt an, dass dieser angriff bereits geschickt wurde..
               }
             }
           }
-          add_log("pa " + JSON.stringify(planned_atts));
-          storageSet("planned_atts", JSON.stringify(planned_atts));
-          //alert("warte "+JSON.stringify(planned_atts));
-          if (current % 5 == 0) {
-            //jeder 5. Tick, muss theoretisch nur einmal in jeder config.rereadtime durchgeführt werden
-            planAtts();
-            /*if(current==0){//da im ersten durchlauf angriffe erst nach dem theoretischen Losschicken berechnet werden, sofort neustarten
-              tick();
-            }*/
-          }
+          add_log("pa " + JSON.stringify(plannedAttacks));
+          storageSet("planned_atts", JSON.stringify(plannedAttacks));
+          lastTickError = "";
       } catch (e) {
         add_log("Error in tick: " + e.message);
         console.error("DS_Raussteller tick error:", e);
+        if (e.message !== lastTickError) {
+          UI.ErrorMessage("Raussteller: " + e.message);
+          lastTickError = e.message;
+        }
       }
 
       setTimeout(function () {
-        //alle 0.5*criticaltime aktualisieren
         tick();
-      }, percentage_randomInterval(1000 * config.criticaltime, 5));
+      }, percentage_randomInterval(5000, 10));
     })();
     if ($("th", table).eq(0).text().indexOf("zuletzt aktualisiert") == -1) {
       //TODO ergibt derzeit noch keinen sinn..
@@ -304,48 +293,64 @@ $(function () {
     add_log("trying to evacuate all units..");
     // Mark this specific window/tab as being used for an automated evacuation
     // We use a query parameter in the URL which is preserved on form submission to the next page
-    var currentUrl = new URL(window.location.href);
-    if (!currentUrl.searchParams.has("raus")) {
+    const currentUrl = new URL(window.location.href);
+        const runId = currentUrl.searchParams.get("raus");
+        if (!runId) {
          // Should normally be there from the window.open call, but just in case
          add_log("onPlaceSend ignored: 'raus' parameter missing.");
          return;
     }
-    // Set flag for the next page (confirm page) so onConfirm knows this is a bot session
-    var vid = getPageAttribute("village");
-    sessionStorage.setItem("ds_raussteller_active_" + vid, "true");
-
-    var template = storageGet("template");
-    if (template != "") {
-      add_log("template " + template + " set.");
-      try {
-        TroopTemplates.useTemplate(template.split("#")[1]);
-      } catch (err) {
-        add_log("couldnt set template. removing template");
-        storageSet("template", "");
-        onPlaceSend();
-      }
-    } else {
-      add_log("no template set. evacuate all units");
-      var form = $("#command-data-form");
-      var config = JSON.parse(storageGet("config"));
-      var units = _units[config.units]; //shorter...
-      for (var i in units) {
-        $("#unit_input_" + units[i]).attr(
-          "value",
-          $("#unit_input_" + units[i]).attr("data-all-count")
-        );
-      }
+    const villageId = getPageAttribute("village");
+    const timestamps = JSON.parse(storageGet("timestamp"));
+    const timestamp = timestamps[runId] || timestamps[villageId];
+    if (!timestamp || timestamp.start == null) {
+      add_log("onPlaceSend ignored: no scheduled send time is available.");
+      return;
     }
-    add_log("click");
-    setTimeout(function () {
-      var btn = $("#target_attack");
-      if (btn.length > 0) {
-        btn.click();
-      } else {
-        add_log("#target_attack not found!");
-        setTimeout(function() { $("#target_attack").click(); }, 1000); // Retry once
+
+    const config = JSON.parse(storageGet("config"));
+    sessionStorage.setItem("ds_raussteller_active_" + runId, "true");
+    const refreshKey = "ds_raussteller_refreshed_" + runId;
+    const prepareAttack = () => {
+      const plannedAttacks = JSON.parse(storageGet("planned_atts"));
+      const villageAttacks = plannedAttacks[villageId] || [];
+      const index = villageAttacks.findIndex(attack => attack.runId === runId);
+      if (index < 0) {
+        add_log("onPlaceSend ignored: planned attack no longer exists.");
+        return;
       }
-    }, randomInterval(400, 600));
+      const previous = villageAttacks[index - 1];
+      if (previous && sessionStorage.getItem(refreshKey) !== "true") {
+        const delay = getAttackSchedule(previous, config).returnAt - getServerNow();
+        if (previous.flag !== "true" || delay > 0) {
+          setTimeout(prepareAttack, delay > 0 ? Math.min(delay, 250) : 250);
+          return;
+        }
+        sessionStorage.setItem(refreshKey, "true");
+        window.location.reload();
+        return;
+      }
+      sessionStorage.removeItem(refreshKey);
+
+      add_log("selecting all currently available units");
+      $("#command-data-form input[id^='unit_input_'][data-all-count]").each(function() {
+        $(this).val($(this).attr("data-all-count"));
+      });
+      updatePlannedAttack(runId, { flag: "sending", statusAt: Date.now() });
+      setTimeout(function () {
+        if (!getPlannedAttack(runId)) return;
+        const attackButton = $("#target_attack");
+        if (attackButton.length) {
+          attackButton.click();
+        } else {
+          add_log("#target_attack not found; retrying once.");
+          setTimeout(() => {
+            if (getPlannedAttack(runId)) $("#target_attack").click();
+          }, 1000);
+        }
+      }, randomInterval(400, 600));
+    };
+    prepareAttack();
   }
   function onPlaceCancel() {
     add_log("find outgoing attacks to cancel...");
@@ -357,50 +362,56 @@ $(function () {
         row = rows[i];
         var cell = $("td", row).first();
         var attack_text = $("a span", cell).text();
-        if (attack_text.indexOf("Raus_TS:") != -1) {
-          location.href = $("a", cell).attr("href") + "&raus=1";
+        const cancelMatch = attack_text.match(/Raus_TS:(\d+)/);
+        if (cancelMatch) {
+          const runId = getPlannedRunIdByCancel(cancelMatch[1]) || "1";
+          location.href = $("a", cell).attr("href") + "&raus=" + encodeURIComponent(runId);
+          return;
         }
+        const canceledMatch = attack_text.match(/Raus_Canceled_(\d+)/);
         if (
-          attack_text.indexOf("Raus_Canceled_") != -1 &&
-          Date.now() -
-            parseInt(
-              attack_text.substring(
-                attack_text.indexOf("Raus_Canceled_") + 14,
-                attack_text.length
-              )
-            ) <
-            10000
+          canceledMatch &&
+          getServerNow() - parseInt(canceledMatch[1], 10) < 10000
         ) {
           window.close();
+          return;
         }
       }
     }
     add_log("no att to cancel found...");
   }
   function onConfirm() {
-    var vid = getPageAttribute("village");
-    if (sessionStorage.getItem("ds_raussteller_active_" + vid) !== "true") {
+    const villageId = getPageAttribute("village");
+    const runId = new URLSearchParams(window.location.search).get("raus") || "1";
+    const runSessionKey = "ds_raussteller_active_" + runId;
+    const legacySessionKey = "ds_raussteller_active_" + villageId;
+    const isLegacyRun = runId === "1" && sessionStorage.getItem(legacySessionKey) === "true";
+    if (sessionStorage.getItem(runSessionKey) !== "true" && !isLegacyRun) {
          add_log("onConfirm ignored: Not a script-initiated session.");
          return;
     }
     // IMMEDIATE CLEANUP so subsequent manual actions in this tab don't trigger it
-    sessionStorage.removeItem("ds_raussteller_active_" + vid);
+    sessionStorage.removeItem(runSessionKey);
+    if (isLegacyRun) sessionStorage.removeItem(legacySessionKey);
 
-    var config = JSON.parse(storageGet("config"));
-    var timestamp = JSON.parse(storageGet("timestamp"))[
-      getPageAttribute("village")
-    ];
-    if (timestamp.start == undefined) {
+    const config = JSON.parse(storageGet("config"));
+    const timestamps = JSON.parse(storageGet("timestamp"));
+    const timestamp = timestamps[runId] || timestamps[villageId];
+    if (!timestamp || timestamp.start == null || timestamp.cancel == null) {
+      add_log("onConfirm ignored: no scheduled timestamp is available.");
       //abbruch
       return;
     }
+
+    delete timestamps[runId];
+    storageSet("timestamp", JSON.stringify(timestamps));
     // Fixed: Don't abort if late. Just send immediately.
-    var attackname = "Raus_TS:" + timestamp.cancel;
-    var form = $("#command-data-form");
+    const attackName = "Raus_TS:" + timestamp.cancel;
+    const form = $("#command-data-form");
     $("th a", form).first().click();
     $(".rename-icon").click();
     // nur das Umbenennungsfeld setzen, nicht alle Textinputs
-    $('input[name="attack_name"]', form).val(attackname);
+    $('input[name="attack_name"]', form).val(attackName);
     $("#attack_name_btn", form).click();
 
     // Timer UI anzeigen
@@ -412,13 +423,13 @@ $(function () {
 
     waitToSend();
     function waitToSend() {
-      var timeLeft = timestamp.start - Date.now();
+      if (runId !== "1" && !getPlannedAttack(runId)) return;
+      var timeLeft = timestamp.start - getServerNow();
       // Wir ziehen den Frontbuffer ab, da wir senden, sobald timeLeft <= frontbuffer ist.
       // Das ist der Moment, wo wir klicken.
       var timeUntilClick = timeLeft - (config.frontbuffer * 1000);
 
       if (timeLeft > config.frontbuffer * 1000) {
-        //noch nicht sendebereit, dann in viertel frontbuffer-schritten zur Losschick-Zeit
         var secondsLeft = Math.ceil(timeUntilClick / 1000);
         $("#raussteller_timer").text("Angriff wird in ca. " + secondsLeft + " Sekunden abgeschickt. Fenster nicht schließen!");
 
@@ -426,70 +437,97 @@ $(function () {
           "Waiting... starttime: " +
             timestamp.start +
             ", dif: " +
-            (timestamp.start - Date.now())
+            (timestamp.start - getServerNow())
         );
         setTimeout(function () {
           waitToSend();
-        }, config.frontbuffer * 250);
+        }, Math.min(timeUntilClick, 100));
       } else {
         //Zeit ist ready
         $("#raussteller_timer").text("Angriff wird jetzt abgeschickt!");
         var btn = $("#troop_confirm_submit");
+        const markAsSubmitted = () => updatePlannedAttack(runId, {
+          flag: "submitted",
+          statusAt: Date.now(),
+        });
         if (btn.length > 0) {
+            markAsSubmitted();
             btn.click();
         } else {
             add_log("#troop_confirm_submit not found!");
-            setTimeout(function() { $("#troop_confirm_submit").click(); }, 500);
+            setTimeout(function() {
+              if (runId !== "1" && !getPlannedAttack(runId)) return;
+              markAsSubmitted();
+              $("#troop_confirm_submit").click();
+            }, 500);
         }
       }
     }
   }
+  function parseCommandSentAt(arrivalText, durationText, serverDate, serverTime, serverNow) {
+    const arrival = arrivalText.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})$/);
+    const duration = durationText.match(/^(\d+):(\d{2}):(\d{2})$/);
+    const date = serverDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const time = serverTime.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+    if (!arrival || !duration || !date || !time || !Number.isFinite(serverNow)) return null;
+
+    const year = Number(arrival[3]) + (arrival[3].length === 2 ? 2000 : 0);
+    const arrivalWall = Date.UTC(year, Number(arrival[2]) - 1, Number(arrival[1]), Number(arrival[4]), Number(arrival[5]), Number(arrival[6]));
+    const serverWall = Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1]), Number(time[1]), Number(time[2]), Number(time[3]));
+    const durationMs = (Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])) * 1000;
+    return arrivalWall - serverWall + Math.floor(serverNow / 1000) * 1000 - durationMs;
+  }
   function onInfoCommand() {
     var table = $("#content_value");
     var cancel_link;
+    const runId = getPageAttribute("raus");
     $("a", table).each(function () {
       if ($(this).attr("href").indexOf("action=cancel") != -1) {
-        cancel_link = $(this).attr("href") + "&raus=2"; //raus=2 hinweiß zum fenster schließen
+        cancel_link = $(this).attr("href") + "&raus=" + encodeURIComponent(runId);
       }
     });
     if (cancel_link != undefined) {
-      //falls abbrechen noch möglich
-      var cancel_time = parseInt(
-        $("#command_comment")
-          .text()
-          .substring(
-            $("#command_comment").text().indexOf("TS:") + 3,
-            $("#command_comment").text().length
-          )
+      const cancelMatch = $("#command_comment").text().match(/TS:(\d+)/);
+      const originalCancelAt = Number(cancelMatch?.[1]);
+      if (!Number.isFinite(originalCancelAt)) return;
+      const rows = [...table[0].querySelectorAll("tr")];
+      const getValue = label => {
+        const row = rows.find(item => item.cells[0]?.textContent.trim() === label);
+        return row?.cells[row.cells.length - 1]?.textContent.trim() || "";
+      };
+      const sentAt = parseCommandSentAt(
+        getValue("Ankunft:"), getValue("Dauer:"),
+        $("#serverDate").text().trim(), $("#serverTime").text().trim(), getServerNow()
       );
-      if (cancel_time - Date.now() > 0) {
-        //läuft noch ab
-        add_log(
-          "Canceling this attack in " +
-            Math.round((cancel_time - Date.now()) / 1000) +
-            " sek."
-        );
-        $("th a", $("#content_value")).first().click();
-        $(".rename-icon").click();
-        $('[type="text"]', $("#quickedit-rename")).val(
-          "Raus_goingtocancel_TS:" + cancel_time
-        );
-        $(".btn", $("#quickedit-rename")).click();
-        setTimeout(function () {
-          $("th a", $("#content_value")).first().click();
-          $(".rename-icon").click();
-          $('[type="text"]', $("#quickedit-rename")).val(
-            "Raus_Canceled_" + cancel_time
-          );
-          $(".btn", $("#quickedit-rename")).click();
-          location.href = cancel_link;
-        }, cancel_time - Date.now());
-      } else if (cancel_time - Date.now() < 0) {
-        // bereits abgelaufen
-        location.href = cancel_link;
-      } else {
+      if (sentAt === null) {
+        UI.ErrorMessage("Raussteller: Abschickzeit konnte nicht aus dem Befehl gelesen werden. Bitte Befehl manuell abbrechen.");
         return;
-      } //Script-Abbruch falls keine abbruchzeit gefunden
+      }
+      updatePlannedAttack(runId, {
+        flag: "submitted",
+        sentAt,
+        confirmedAt: Date.now(),
+        statusAt: Date.now(),
+      });
+      planAtts();
+      const waitToCancel = () => {
+        const attack = getPlannedAttack(runId);
+        const config = JSON.parse(storageGet("config"));
+        const cancelAt = attack ? getAttackSchedule(attack, config).cancelAt : originalCancelAt;
+        const delay = cancelAt - getServerNow();
+        if (delay > 0) {
+          setTimeout(waitToCancel, Math.min(delay, 250));
+          return;
+        }
+        const canceledAt = getServerNow();
+        updatePlannedAttack(runId, { flag: "true", canceledAt });
+        $("th a", table).first().click();
+        $(".rename-icon").click();
+        $('[type="text"]', $("#quickedit-rename")).val("Raus_Canceled_" + canceledAt);
+        $(".btn", $("#quickedit-rename")).click();
+        location.href = cancel_link;
+      };
+      waitToCancel();
     } else {
       return;
     }
@@ -501,85 +539,144 @@ $(function () {
         )
     );
   }
-  function readNextIncs() {
+  function matchesFilters(attackName, villageId, filterSettings, groupData) {
+    const rules = (filterSettings?.rules || []).filter(rule =>
+      !["contains", "not_contains", "in", "not_in"].includes(rule.operator) ||
+      String(rule.value || "").trim() !== ""
+    );
+    if (!rules.length) return true;
+
+    const normalizedName = attackName.trim().toLowerCase();
+    const villageGroups = groupData?.groupIdsByVillage.get(String(villageId)) || new Set();
+    const results = rules.map(rule => {
+      if (rule.field === "text") {
+        const value = String(rule.value || "").trim().toLowerCase();
+        switch (rule.operator) {
+          case "contains": return value !== "" && normalizedName.includes(value);
+          case "not_contains": return value !== "" && !normalizedName.includes(value);
+          case "is_empty": return normalizedName === "";
+          case "is_not_empty": return normalizedName !== "";
+          default: return false;
+        }
+      }
+
+      if (rule.field === "group") {
+        if (!groupData) return false;
+        switch (rule.operator) {
+          case "in": return Boolean(rule.value) && villageGroups.has(String(rule.value));
+          case "not_in": return Boolean(rule.value) && !villageGroups.has(String(rule.value));
+          case "has_group": return villageGroups.size > 0;
+          case "no_group": return groupData?.ungroupedVillageIds?.has(String(villageId)) || false;
+          default: return false;
+        }
+      }
+
+      return false;
+    });
+    return filterSettings.logic === "or" ? results.some(Boolean) : results.every(Boolean);
+  }
+
+  async function readNextIncs() {
     add_log("reading next incs...");
-    var table = $("#incomings_table");
-    var rows = $("tr", table).slice(1);
-    var row;
-    var current = -1;
-    nextrow();
-    function nextrow() {
-      current++;
-      if (current >= rows.length) {
-          add_log("End of rows reached.");
-          return;
+    const table = $("#incomings_table");
+    const rows = $("tr", table).slice(1);
+    const arrivalIndex = [...table[0].querySelectorAll("tr:first-child th")]
+      .findIndex(header => header.textContent.trim() === "Ankunft");
+    if (arrivalIndex < 0) throw new Error("Ankunftsspalte nicht gefunden.");
+    const config = JSON.parse(storageGet("config"));
+    const needsGroups = config.filters.rules.some(rule => rule.field === "group");
+    let groupData = null;
+    if (needsGroups) {
+      try {
+        groupData = await loadVillageGroups();
+      } catch (error) {
+        add_log("Group filters could not be evaluated: " + error.message);
       }
-      row = rows[current];
-      var config = JSON.parse(storageGet("config"));
-
-      var attack_name = getAttackName(row);
-      if (config.filter_text instanceof String && config.filter_text.trim() !== "" && attack_name.toLowerCase().includes(config.filter_text) === false) {
-          add_log(`Skipping attack because filter text is not included in attack name: ${attack_name}, filter text: ${config.filter_text}`);
-          nextrow();
-          return;
-      }
-
-      add_log(
-        "row: " +
-          current +
-          ", timeleft: " +
-          getTimeLeft(row) +
-          ", config: " +
-          config.rereadtime * 60
-      );
-      if (getTimeLeft(row) <= config.rereadtime * 60) {
-        //6 minuten
-        if (getAttackType(row) == "support") {
-          nextrow(); //überspringen
-        }
-
-        var first_cell = $("td", row).first();
-        if (first_cell.find(".raussteller-icon").length === 0) {
-          const iconContainer = $('.icon-container', first_cell);
-          const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird rausgestellt">🧤</span>`);
-          UI.ToolTip(rausstellerIcon);
-          const firstIcon = iconContainer.children().first();
-          firstIcon.after(rausstellerIcon);
-        }
-
-        var id = getVillageID(row);
-        var koords = getVillageKoords(row);
-        add_log("inc found; id: " + id + ", koords: " + JSON.stringify(koords));
-        koords = nearestTarget(koords);
-        add_log("found nearest target: " + JSON.stringify(koords));
-        var timestamp = Date.now() + getTimeLeft(row) * 1000;
-
-        var incs = JSON.parse(storageGet("incs"));
-        incs[getIncID(row)] = {
-          village_id: id,
-          koords: koords,
-          timestamp: timestamp,
-        };
-        storageSet("incs", JSON.stringify(incs));
-        add_log("searching for more incs...");
-        nextrow(); //next line
-      } else {
-        add_log(
-          "Canceling readNextIncs; No further incoms in next few minutes"
-        );
-        return;
-      }
-      //TODO nächste zeile, bei abbruchbedingung / spezielle umbennenung des eingehenden Angriffs
     }
+
+    for (let current = 0; current < rows.length; current++) {
+      const row = rows[current];
+      if (!row.cells.length || !row.querySelector("td")) continue;
+      const attackName = getAttackName(row);
+      const villageId = getVillageID(row);
+      if (!matchesFilters(attackName, villageId, config.filters, groupData)) {
+        add_log(`Skipping incoming because it does not match configured filters: ${attackName}`);
+        continue;
+      }
+
+      const timestamp = parseIncomingArrivalAt(
+        row.cells[arrivalIndex]?.textContent.trim() || "",
+        $("#serverDate").text().trim(), $("#serverTime").text().trim(), getServerNow()
+      );
+      if (timestamp === null) throw new Error("Ankunftszeit konnte nicht gelesen werden.");
+      const timeLeft = (timestamp - getServerNow()) / 1000;
+      add_log(`row: ${current}, timeleft: ${timeLeft}, config: ${config.rereadtime * 60}`);
+      if (timeLeft > config.rereadtime * 60) {
+        continue;
+      }
+      if (getAttackType(row) === "support") continue;
+
+      const villageCoords = getVillageKoords(row);
+      if (!villageCoords) {
+        add_log("Skipping incoming with unparseable village coordinates.");
+        continue;
+      }
+
+      const targetCoords = nearestTarget(villageCoords);
+      if (!targetCoords) {
+        add_log("Skipping incoming because no valid Rausstell target is configured.");
+        continue;
+      }
+
+      const firstCell = $("td", row).first();
+      if (firstCell.find(".raussteller-icon").length === 0) {
+        const iconContainer = $(".icon-container", firstCell);
+        const rausstellerIcon = $('<span class="raussteller-icon" style="font-size: 18px;" title="Wird rausgestellt">🧤</span>');
+        UI.ToolTip(rausstellerIcon);
+        iconContainer.children().first().after(rausstellerIcon);
+      }
+
+      add_log("inc found; id: " + villageId + ", koords: " + JSON.stringify(villageCoords));
+      add_log("found nearest target: " + JSON.stringify(targetCoords));
+      const incs = JSON.parse(storageGet("incs"));
+      incs[getIncID(row)] = {
+        village_id: villageId,
+        koords: targetCoords,
+        timestamp,
+      };
+      storageSet("incs", JSON.stringify(incs));
+    }
+  }
+  function parseIncomingArrivalAt(arrivalText, serverDate, serverTime, serverNow) {
+    const date = serverDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const time = serverTime.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+    const arrival = arrivalText.match(/^(?:(heute|morgen)\s+um\s+|(?:am\s+)?(\d{1,2})\.(\d{1,2})\.(?:(\d{2}|\d{4}))?\s*(?:um\s+)?)(\d{1,2}):(\d{2}):(\d{2})$/i);
+    if (!date || !time || !arrival || !Number.isFinite(serverNow)) return null;
+
+    const serverWall = Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1]), Number(time[1]), Number(time[2]), Number(time[3]));
+    let year = Number(date[3]);
+    let month = Number(date[2]) - 1;
+    let day = Number(date[1]);
+    if (arrival[1]) {
+      if (arrival[1].toLowerCase() === "morgen") day++;
+    } else {
+      day = Number(arrival[2]);
+      month = Number(arrival[3]) - 1;
+      if (arrival[4]) year = Number(arrival[4]) + (arrival[4].length === 2 ? 2000 : 0);
+      else if (Date.UTC(year, month, day) < Date.UTC(year, Number(date[2]) - 1, Number(date[1]))) year++;
+    }
+    const arrivalWall = Date.UTC(year, month, day, Number(arrival[5]), Number(arrival[6]), Number(arrival[7]));
+    return arrivalWall - serverWall + Math.floor(serverNow / 1000) * 1000;
   }
   function deleteOldIncs() {
     //löscht Incs, die beriets abgelaufen sind.
-    var incs = JSON.parse(storageGet("incs"));
+    const now = getServerNow();
+    const incs = JSON.parse(storageGet("incs"));
     add_log("deleting old incs... " + JSON.stringify(incs));
     var counter = 0;
-    for (var inc_id in incs) {
-      if (incs[inc_id].timestamp < Date.now()) {
-        delete incs[inc_id];
+    for (const [incId, inc] of Object.entries(incs)) {
+      if (inc.timestamp < now) {
+        delete incs[incId];
         counter++;
       }
     }
@@ -587,110 +684,160 @@ $(function () {
     add_log("deleted " + counter + " inc(s)! " + JSON.stringify(incs));
     counter = 0;
     add_log("deleting old planned_atts...");
-    var planned_atts = JSON.parse(storageGet("planned_atts"));
-    for (var v_id in planned_atts) {
-      for (var i in planned_atts[v_id]) {
-        if (planned_atts[v_id][i].start < Date.now()) {
-          planned_atts[v_id].splice(i, 1);
-          i--;
+    const plannedAttacks = JSON.parse(storageGet("planned_atts"));
+    const config = JSON.parse(storageGet("config"));
+    for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
+      plannedAttacks[villageId] = attacks.filter(attack => {
+        if (getAttackSchedule(attack, config).returnAt + 5000 < now) {
           counter++;
+          return false;
         }
-      }
-      if (planned_atts[v_id].length == 0) {
-        delete planned_atts[v_id];
+        return true;
+      });
+      if (plannedAttacks[villageId].length === 0) {
+        delete plannedAttacks[villageId];
       }
     }
-    storageSet("planned_atts", JSON.stringify(planned_atts));
+    storageSet("planned_atts", JSON.stringify(plannedAttacks));
     add_log("deleted " + counter + " atts... ");
   }
+  function getAttackSchedule(attack, config) {
+    const puffer = Number(config.frontbuffer) * 1000;
+    const launchAt = Number(attack.sentAt ?? attack.launchAt ?? attack.start - puffer);
+    const cancelAt = attack.canceledAt != null && Number.isFinite(Number(attack.canceledAt))
+      ? Number(attack.canceledAt)
+      : launchAt + Math.ceil((Number(attack.end) + 1000 - launchAt) / 2000) * 1000;
+    const durationMs = cancelAt - launchAt;
+    const returnAt = cancelAt + durationMs;
+    return { launchAt, cancelAt, durationMs, returnAt };
+  }
+  function updatePlannedAttack(runId, updates) {
+    if (!runId || runId === "1") return;
+    const plannedAttacks = JSON.parse(storageGet("planned_atts"));
+    for (const attacks of Object.values(plannedAttacks)) {
+      const attack = attacks.find(item => item.runId === runId);
+      if (attack) {
+        Object.assign(attack, updates);
+        storageSet("planned_atts", JSON.stringify(plannedAttacks));
+        return;
+      }
+    }
+  }
+  function getPlannedAttackStatus(runId) {
+    const attack = getPlannedAttack(runId);
+    return attack ? attack.flag : null;
+  }
+  function getPlannedAttack(runId) {
+    const plannedAttacks = JSON.parse(storageGet("planned_atts"));
+    for (const attacks of Object.values(plannedAttacks)) {
+      const attack = attacks.find(item => item.runId === runId);
+      if (attack) return attack;
+    }
+    return null;
+  }
+  function getPlannedRunIdByCancel(cancelAt) {
+    const plannedAttacks = JSON.parse(storageGet("planned_atts"));
+    for (const attacks of Object.values(plannedAttacks)) {
+      const attack = attacks.find(item => Number(item.cancelAt) === Number(cancelAt) && item.runId);
+      if (attack) return attack.runId;
+    }
+    return null;
+  }
   function planAtts() {
-    //erzeugt aus den ausgelesenen Incs rausstellangriffe mit der dorf ID, spätester Abschickzeit und frühster Ankunft als timestamp, sowie Zielkoordinaten
     add_log("planning atts...");
-    var incs = JSON.parse(storageGet("incs"));
-    var config = JSON.parse(storageGet("config"));
-    var atts_on_village = JSON.parse(storageGet("planned_atts"));
-    for (var inc_id in incs) {
-      atts_on_village[incs[inc_id].village_id] =
-        atts_on_village[incs[inc_id].village_id] == undefined
-          ? []
-          : atts_on_village[incs[inc_id].village_id]; //erzeuge dieses array wenn nicht vorhanden
-      atts_on_village[incs[inc_id].village_id].push({
-        koords: incs[inc_id].koords,
-        start: incs[inc_id].timestamp,
-        end: incs[inc_id].timestamp,
-        inc_id: [inc_id],
+    const incs = JSON.parse(storageGet("incs"));
+    const config = JSON.parse(storageGet("config"));
+    const plannedAttacks = JSON.parse(storageGet("planned_atts"));
+    const puffer = Number(config.frontbuffer) * 1000;
+    const safetyMargin = 5000;
+
+    for (const [incId, inc] of Object.entries(incs)) {
+      const villageId = String(inc.village_id);
+      if (!plannedAttacks[villageId]) plannedAttacks[villageId] = [];
+      const villageAttacks = plannedAttacks[villageId];
+      if (villageAttacks.some(attack => (attack.inc_id || []).map(String).includes(incId))) continue;
+
+      const coveringAttack = villageAttacks.find(attack => {
+        if (attack.flag !== "true") return false;
+        const schedule = getAttackSchedule(attack, config);
+        return schedule.launchAt <= Number(inc.timestamp) &&
+          Number(inc.timestamp) < schedule.returnAt;
+      });
+      if (coveringAttack) {
+        coveringAttack.inc_id = [...new Set([...(coveringAttack.inc_id || []).map(String), incId])];
+        continue;
+      }
+
+      villageAttacks.push({
+        koords: inc.koords,
+        start: Number(inc.timestamp),
+        end: Number(inc.timestamp),
+        launchAt: Number(inc.timestamp) - puffer,
+        inc_id: [incId],
         flag: "false",
       });
     }
-    for (var v_id in atts_on_village) {
-      //Vergleiche jeden angriff auf ein dorf mit allen anderen, ob zu nah beinander
-      for (var i = 0; i < atts_on_village[v_id].length; i++) {
-        for (var j = i + 1; j < atts_on_village[v_id].length; j++) {
-          add_log(
-            "first: " +
-              (atts_on_village[v_id][j].start <
-                atts_on_village[v_id][i].end + config.criticaltime * 1000) +
-              ", second: " +
-              (atts_on_village[v_id][i].start >
-                atts_on_village[v_id][j].start) +
-              ", third: " +
-              (atts_on_village[v_id][i].start <
-                atts_on_village[v_id][j].end + config.criticaltime * 1000)
-          );
-          if (
-            atts_on_village[v_id][j].start <
-              atts_on_village[v_id][i].end + config.criticaltime * 1000 ||
-            (atts_on_village[v_id][i].start > atts_on_village[v_id][j].start &&
-              atts_on_village[v_id][i].start <
-                atts_on_village[v_id][j].end + config.criticaltime * 1000)
-          ) {
-            //wenn angriffe zu nah sind: zusammenfassen und j-angriff löschen
-            atts_on_village[v_id][i].start =
-              atts_on_village[v_id][i].start < atts_on_village[v_id][j].start
-                ? atts_on_village[v_id][i].start
-                : atts_on_village[v_id][i].start;
-            atts_on_village[v_id][i].end =
-              atts_on_village[v_id][i].end > atts_on_village[v_id][j].end
-                ? atts_on_village[v_id][i].end
-                : atts_on_village[v_id][j].end;
-            atts_on_village[v_id][i].flag =
-              atts_on_village[v_id][j].flag === "true"
-                ? "true"
-                : atts_on_village[v_id][i].flag;
-            atts_on_village[v_id][i].inc_id.concat(
-              atts_on_village[v_id][j].inc_id
-            );
-            atts_on_village[v_id].splice(j, 1);
-            j--;
-          }
+
+    for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
+      const orderedAttacks = attacks.sort((first, second) => first.start - second.start);
+      const batches = [];
+
+      for (const attack of orderedAttacks) {
+        const previous = batches[batches.length - 1];
+        if (!previous) {
+          batches.push(attack);
+          continue;
         }
+
+        const previousSchedule = getAttackSchedule(previous, config);
+        const nextReturnDeadline = attack.start - puffer - safetyMargin;
+        if (previousSchedule.returnAt <= nextReturnDeadline ||
+          ["true", "submitted"].includes(attack.flag)) {
+          batches.push(attack);
+          continue;
+        }
+
+        if (previous.flag === "true") {
+          if (attack.end < previousSchedule.returnAt) {
+            previous.inc_id = [...new Set([...(previous.inc_id || []).map(String), ...(attack.inc_id || []).map(String)])];
+          } else {
+            batches.push(attack);
+          }
+          continue;
+        }
+
+        previous.end = Math.max(previous.end, attack.end);
+        previous.start = Math.min(previous.start, attack.start);
+        if (!["preparing", "sending", "submitted"].includes(previous.flag)) {
+          previous.launchAt = previous.start - puffer;
+        }
+        previous.inc_id = [...new Set([...(previous.inc_id || []).map(String), ...(attack.inc_id || []).map(String)])];
       }
+
+      plannedAttacks[villageId] = batches;
     }
-    storageSet("planned_atts", JSON.stringify(atts_on_village));
-    add_log("finished planning atts!");
+    storageSet("planned_atts", JSON.stringify(plannedAttacks));
+    add_log("finished planning atts.");
   }
   function nearestTarget(koords) {
-    //returns koords of nearest target
-    var best = "";
-    var target_list = JSON.parse(storageGet("target_list"));
+    const targetList = JSON.parse(storageGet("target_list"));
+    const villageX = Number(koords.x);
+    const villageY = Number(koords.y);
+    if (!Number.isFinite(villageX) || !Number.isFinite(villageY)) return null;
 
-    for (var name in target_list) {
-      //Satz des Pythagoras..
-      target_list[name].distance = 0;
-      for (var axis in koords) {
-        target_list[name].distance += Math.pow(
-          parseInt(koords[axis]) - parseInt(target_list[name][axis]),
-          2
-        );
-        //distance[name]	+= Math.pow(parseInt(koords[axis])-parseInt(target_list[name][axis]),2)
+    let bestTarget = null;
+    let bestDistance = Infinity;
+    for (const target of Object.values(targetList || {})) {
+      const targetX = Number(target.x);
+      const targetY = Number(target.y);
+      if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) continue;
+      const distance = Math.hypot(villageX - targetX, villageY - targetY);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestTarget = { x: targetX, y: targetY, distance };
       }
-      target_list[name].distance = Math.sqrt(target_list[name].distance);
-      //best = best!="" ? (distance[name]<distance[best] ? name : bets) : name ;
-      best = best == "" ? name : best;
-      best =
-        target_list[best].distance < target_list[name].distance ? best : name;
     }
-    return target_list[best];
+    return bestTarget;
   }
   function getAttackName(row) {
     var cell = $("td", row).eq(0);
@@ -703,7 +850,8 @@ $(function () {
     if (img.length === 0) return "unknown";
     var src = img.attr("src");
     if (!src) return "unknown";
-    return src.substring(src.indexOf("command/") + 8, src.length - 4);
+    const match = src.match(/command\/([^/?#]+)/);
+    return match ? match[1].replace(/\.[^.]+$/, "") : "unknown";
   }
   function getVillageID(row) {
     var cell = $("td", row).eq(1);
@@ -724,38 +872,14 @@ $(function () {
     var tab = text.match(/\w+/g);
     if (!tab || tab.length < 3) {
         add_log("Could not parse village coords from: " + text);
-        return { "x": 500, "y": 500 }; // Default/Error value
+        return null;
     }
     var koords = {
-      x: parseInt(tab[tab.length - 3]),
-      y: parseInt(tab[tab.length - 2]),
+      x: Number.parseInt(tab[tab.length - 3], 10),
+      y: Number.parseInt(tab[tab.length - 2], 10),
     };
-    return koords;
+    return Number.isFinite(koords.x) && Number.isFinite(koords.y) ? koords : null;
   }
-  function getTimeLeft(row) {
-    // returns time left in seconds.
-    // Nimm die letzte normale Zelle (ohne StaemmeDB-Upload-Spalte)
-    var cell = $("td", row).not("[data-staemmedb-upload]").last();
-
-    var time = "-1";
-    $("span", cell).each(function () {
-      time = $(this).text().trim();
-    });
-
-    // Wenn keine Zeit gefunden wurde (Footerzeile o.ä.), abbrechen
-    if (!time || time.indexOf(":") === -1) {
-      return 360000; // Return huge time if not found to avoid trigger (Number.NaN causing issues)
-    }
-
-    var parts = time.split(":");
-    var hour = parseInt(parts[0], 10) || 0;
-    var minute = parseInt(parts[1], 10) || 0;
-    var second = parseInt(parts[2], 10) || 0;
-
-    var res = hour * 3600 + minute * 60 + second;
-    return isNaN(res) ? 360000 : res;
-  }
-
   function getIncID(row) {
     add_log("getting inc id...");
     var cell = $("td", row).eq(0);
@@ -766,7 +890,6 @@ $(function () {
   }
   function init_UI() {
     //create UI_link
-    var overview_menu = $("#overview_menu");
     var option_link = $("<a>")
       .attr("href", "#")
       .attr("id", "option_link")
@@ -774,8 +897,8 @@ $(function () {
       .click(function () {
         toggleSettingsVisibility();
       });
-    var status_symbol = $("<span>")
-      .attr("title", "DS_Box Status")
+    $("<span>")
+      .attr("title", "Auto_Raussteller Status")
       .attr("id", "status_symbol")
       .attr("class", getSymbolStatus())
       .prependTo(option_link);
@@ -785,31 +908,30 @@ $(function () {
 
     //options popup
     var settingsDivVisible = false;
-    var overlay = $("<div>")
+    var overlay = $("<div>").addClass("raussteller-overlay")
       .css({
         position: "fixed",
         "z-index": "99999",
-        top: "0",
-        left: "0",
-        right: "0",
-        bottom: "0",
-        "background-color": "rgba(255,255,255,0.6)",
+        inset: "0",
+        "background-color": "rgba(0,0,0,0.55)",
         display: "none",
       })
       .appendTo($("body"));
-    var settingsDiv = $("<div>")
+    var settingsDiv = $("<div>").addClass("raussteller-dialog vis")
       .css({
         position: "fixed",
         "z-index": "100000",
-        left: "50px",
-        top: "50px",
-        width: "500px",
-        height: "400px",
-        "background-color": "white",
-        border: "1px solid black",
-        "border-radius": "5px",
+        left: "50%",
+        top: "50%",
+        transform: "translate(-50%, -50%)",
+        width: "min(680px, calc(100vw - 24px))",
+        "max-height": "min(88vh, 760px)",
+        overflow: "auto",
+        "background-color": "#f4e4bc",
+        border: "2px solid #8b5a2b",
+        "border-radius": "3px",
         display: "none",
-        padding: "10px",
+        padding: "12px",
       })
       .appendTo($("body"));
     function toggleSettingsVisibility() {
@@ -823,69 +945,50 @@ $(function () {
 
       settingsDivVisible = !settingsDivVisible;
     }
-    //Head
-    $("<h2>").text("Einstellungen DS_Raussteller").appendTo(settingsDiv);
-    $("<span>")
-      .text("Version: " + _version + " ")
-      .appendTo(settingsDiv);
-    $("<button>")
-      .text("Update")
-      .click(function () {
-        window.open(_UpdateLink, "_blank");
-      })
-      .appendTo(settingsDiv);
+    overlay.on("click", event => {
+      if (event.target === overlay[0]) toggleSettingsVisibility();
+    });
+    $(document).on("keydown.raussteller", event => {
+      if (event.key === "Escape" && settingsDivVisible) toggleSettingsVisibility();
+    });
+    const header = $("<div>").css({ display: "flex", "align-items": "center", "justify-content": "space-between" });
+    $("<h2>").text("Auto_Raussteller").css({ margin: "0 0 8px" }).appendTo(header);
+    $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Schließen")
+      .text("×").on("click", toggleSettingsVisibility).appendTo(header);
+    settingsDiv.append(header);
+    $("<style>").text(`
+      .raussteller-dialog .input { max-width: 100%; box-sizing: border-box; }
+      .raussteller-dialog .vis td { vertical-align: top; }
+      @media (max-width: 600px) {
+        .raussteller-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        .raussteller-filter-row .input { width: 100%; min-width: 0; }
+      }
+    `).appendTo(document.head);
     //Body
-    var settingsTable = $("<table>").appendTo(settingsDiv);
+    var settingsTable = $("<table>").addClass("vis").css({ width: "100%" }).appendTo(settingsDiv);
     function addRow(desc, content) {
       $("<tr>")
         .append($("<td>").append(desc))
         .append($("<td>").append(content))
         .appendTo(settingsTable);
     }
-    var select_units = $("<select>")
-      .append($("<option>").text("Alle").attr("value", "normal"))
-      .append($("<option>").text("Alle außer Bögen").attr("value", "no_archer"))
-      .append(
-        $("<option>").text("Alle außer Paladin").attr("value", "no_knight")
-      )
-      .append(
-        $("<option>")
-          .text("keine Bögen sowie Paladin")
-          .attr("value", "no_archer_knight")
-      )
-      .change(function () {
-        var config = JSON.parse(storageGet("config"));
-        config.units = $("option:selected", $(this)).val();
-        storageSet("config", JSON.stringify(config));
-      });
-    $(
-      "option[value=" + JSON.parse(storageGet("config")).units + "]",
-      select_units
-    ).prop("selected", true);
-
     var input_rereadtime = $("<input>")
-      .attr("type", "text")
+      .attr("type", "number")
+      .attr("min", "1")
+      .addClass("input")
       .val(JSON.parse(storageGet("config")).rereadtime)
       .on("input", function () {
-        var config = JSON.parse(storageGet("config"));
-        if (parseInt($(this).val()) > Math.ceil(config.criticaltime / 30)) {
-          // reread > 2*critical (vorsichtig)
-          config.rereadtime = parseInt($(this).val());
-          storageSet("config", JSON.stringify(config));
-        }
-      });
-    var input_criticaltime = $("<input>")
-      .attr("type", "text")
-      .val(JSON.parse(storageGet("config")).criticaltime)
-      .on("input", function () {
-        if (parseInt($(this).val()) > 0) {
-          var config = JSON.parse(storageGet("config"));
-          config.criticaltime = parseInt($(this).val());
-          storageSet("config", JSON.stringify(config));
+        const value = Number.parseInt($(this).val(), 10);
+        if (Number.isFinite(value) && value > 0) {
+          const currentConfig = JSON.parse(storageGet("config"));
+          currentConfig.rereadtime = value;
+          storageSet("config", JSON.stringify(currentConfig));
         }
       });
     var input_buffertime = $("<input>")
-      .attr("type", "text")
+      .attr("type", "number")
+      .attr("min", "1")
+      .addClass("input")
       .val(JSON.parse(storageGet("config")).frontbuffer)
       .on("input", function () {
         if (parseInt($(this).val()) > 0) {
@@ -924,14 +1027,108 @@ $(function () {
           storageSet("target_list", JSON.stringify(target_list));
         }
       });
-    var input_filter_text = $("<input>")
-      .attr("type", "text")
-      .val(JSON.parse(storageGet("config")).filter_text)
-      .on("input", function () {
-          var config = JSON.parse(storageGet("config"));
-          config.filter_text = $(this).val().trim().toLowerCase();
-          storageSet("config", JSON.stringify(config));
+    const filterSettings = JSON.parse(storageGet("config")).filters;
+    const filterRows = $("<div>").css({ display: "grid", gap: "6px" });
+    const filterStatus = $("<span>").css({ display: "block", "margin-top": "4px" });
+    const filterLogic = $("<select>").addClass("input").append(
+      $("<option>").val("and").text("Alle Bedingungen erfüllen (UND)"),
+      $("<option>").val("or").text("Mindestens eine Bedingung erfüllen (ODER)")
+    ).val(filterSettings.logic).on("change", function() {
+      filterSettings.logic = $(this).val();
+      saveFilters();
+    });
+    let availableGroups = null;
+
+    function saveFilters() {
+      const currentConfig = JSON.parse(storageGet("config"));
+      currentConfig.filters = filterSettings;
+      storageSet("config", JSON.stringify(currentConfig));
+    }
+
+    function renderFilterRules() {
+      filterRows.empty();
+      filterSettings.rules.forEach((rule, index) => {
+        const row = $("<div>").addClass("raussteller-filter-row vis_item").css({
+          display: "grid",
+          "grid-template-columns": "minmax(100px, 1fr) minmax(140px, 1.4fr) minmax(130px, 1.3fr) auto",
+          gap: "6px",
+          "align-items": "center",
+        });
+        const field = $("<select>").addClass("input")
+          .append($("<option>").val("text").text("Angriffsname"), $("<option>").val("group").text("Dorfgruppe"))
+          .val(rule.field || "text");
+        const operators = rule.field === "group"
+          ? [["in", "ist in Gruppe"], ["not_in", "ist nicht in Gruppe"], ["has_group", "hat irgendeine Gruppe"], ["no_group", "hat keine Gruppe"]]
+          : [["contains", "enthält Text"], ["not_contains", "enthält keinen Text"], ["is_empty", "ist leer"], ["is_not_empty", "ist nicht leer"]];
+        const operator = $("<select>").addClass("input");
+        operators.forEach(([value, label]) => operator.append($("<option>").val(value).text(label)));
+        operator.val(rule.operator || operators[0][0]);
+
+        let valueControl = $("<span>");
+        if (["contains", "not_contains"].includes(rule.operator)) {
+          valueControl = $("<input>").attr("type", "text").addClass("input").attr("placeholder", "Suchtext").val(rule.value || "");
+        } else if (["in", "not_in"].includes(rule.operator)) {
+          valueControl = $("<select>").addClass("input");
+          valueControl.append($("<option>").val("").text(availableGroups ? "Gruppe wählen" : "Gruppen werden geladen…"));
+          (availableGroups || []).forEach(group => valueControl.append($("<option>").val(group.id).text(group.name)));
+          valueControl.val(rule.value || "");
+        }
+
+        field.on("change", function() {
+          rule.field = $(this).val();
+          rule.operator = rule.field === "group" ? "in" : "contains";
+          rule.value = "";
+          saveFilters();
+          renderFilterRules();
+          if (rule.field === "group") loadGroupsForFilter();
+        });
+        operator.on("change", function() {
+          rule.operator = $(this).val();
+          if (["contains", "not_contains", "in", "not_in"].includes(rule.operator)) rule.value = rule.value || "";
+          else delete rule.value;
+          saveFilters();
+          renderFilterRules();
+          if (["in", "not_in"].includes(rule.operator)) loadGroupsForFilter();
+        });
+        valueControl.on("input change", function() {
+          rule.value = $(this).val();
+          saveFilters();
+        });
+        const remove = $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Bedingung entfernen").text("−")
+          .on("click", function() {
+            filterSettings.rules.splice(index, 1);
+            saveFilters();
+            renderFilterRules();
+          });
+        row.append(field, operator, valueControl, remove).appendTo(filterRows);
       });
+      if (!filterSettings.rules.length) filterRows.append($("<span>").text("Keine Filter aktiv; alle Angriffe werden berücksichtigt."));
+    }
+
+    function loadGroupsForFilter() {
+      if (availableGroups) return;
+      filterStatus.text("Gruppen werden geladen…");
+      loadGroupCatalog().then(groups => {
+        availableGroups = groups.filter(group =>
+          !/ungrouped|no group|ohne gruppe|keine gruppe/i.test(`${group.type} ${group.name}`) &&
+          !/^(all|alle|all villages|alle dörfer)$/i.test(group.name.trim()) && group.id !== "0"
+        );
+        filterStatus.text(availableGroups.length ? "" : "Keine Dorfgruppen gefunden.");
+        renderFilterRules();
+      }).catch(() => {
+        filterStatus.text("Gruppenliste nicht verfügbar; Gruppenfilter greifen nicht.");
+      });
+    }
+
+    const addFilterButton = $("<button>").attr("type", "button").addClass("btn").text("+ Bedingung")
+      .on("click", function() {
+        filterSettings.rules.push({ field: "text", operator: "contains", value: "" });
+        saveFilters();
+        renderFilterRules();
+      });
+    renderFilterRules();
+    if (filterSettings.rules.some(rule => rule.field === "group")) loadGroupsForFilter();
+    const filterEditor = $("<div>").append(filterLogic, filterRows, addFilterButton, filterStatus);
 
     $(
       "option[value=" + JSON.parse(storageGet("config")).debug + "]",
@@ -947,8 +1144,7 @@ $(function () {
           )
       )
       .appendTo(settingsTable);
-    addRow($("<span>").text("Nur Angriffe die diesen Text enthalten rausstellen: "), input_filter_text);
-    addRow($("<span>").text("Einheiten auf dieser Welt: "), select_units);
+    addRow($("<span>").text("Angriffe nur bei passenden Bedingungen rausstellen:"), filterEditor);
     addRow($("<span>").text("Debugmodus: "), select_debug);
     $("<tr>")
       .append(
@@ -963,51 +1159,22 @@ $(function () {
       $("<span>").text("Die nächsten x Minuten einlesen: "),
       input_rereadtime
     );
-    addRow(
-      $("<span>").text(
-        "Feindliche Angriffe, die weniger \nals x Sekunden entfernt sind zusammenfassen:"
-      ),
-      input_criticaltime
-    );
-    addRow($("<span>").text("'Angstsekunden' (>0): "), input_buffertime);
+    addRow($("<span>").text("Angstsekunden/Puffer (>0): "), input_buffertime);
     addRow(
       $("<span>").text("Rausstell-Ziel"),
       $("<div>").append(input_target_x).append(input_target_y)
     );
-    addRow(
-      $("<span>").text("Derzeitige Vorlage:"),
-      $("<span>").text(
-        storageGet("template").split("#")[0] != ""
-          ? storageGet("template").split("#")[0]
-          : "Keine Vorlage Ausgewählt"
-      )
-    );
-    addRow(
-      $("<span>").text("Vorlage zurücksetzen:"),
-      $("<button>")
-        .text("Klick!")
-        .click(function () {
-          storageSet("template", "");
-        })
-    );
-
     //Foot
-    $("<button>")
+    $("<button>").addClass("btn")
       .text("Start/Stop")
       .click(function () {
         toggleRunning();
       })
       .appendTo(settingsDiv);
-    $("<button>")
+    $("<button>").addClass("btn")
       .text("Schließen")
       .click(function () {
         toggleSettingsVisibility();
-      })
-      .appendTo(settingsDiv);
-    $("<button>")
-      .text("Anleitung")
-      .click(function () {
-        window.open(_Anleitungslink, "_blank");
       })
       .appendTo(settingsDiv);
   }
@@ -1066,15 +1233,7 @@ $(function () {
     return randomInterval(average * (1 + deviation), average * (1 - deviation));
   }
   function getPageAttribute(attribute) {
-    //gibt die php-Attribute zurück, also z.B. von* /game.php?*&screen=report* würde er "report" wiedergeben
-    //return: String, wenn nicht vorhanden gibt es eine "0" zurück
-    var params = document.location.search;
-    var value = params.substring(
-      params.indexOf(attribute + "=") + attribute.length + 1,
-      params.indexOf("&", params.indexOf(attribute + "=")) != -1
-        ? params.indexOf("&", params.indexOf(attribute + "="))
-        : params.length
-    );
-    return params.indexOf(attribute + "=") != -1 ? value : "0";
+    const value = new URLSearchParams(window.location.search).get(attribute);
+    return value === null ? "0" : value;
   }
 });
