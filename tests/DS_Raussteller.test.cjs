@@ -42,6 +42,32 @@ function incoming(seconds, village = 42) {
   return { village_id: village, timestamp: 1000000 + seconds * 1000, koords: { x: 500, y: 500 } };
 }
 
+test('wendet die ausgewählte Truppenvorlage an und meldet fehlende Vorlagen', () => {
+  let selected;
+  let error;
+  const context = vm.createContext({
+    TroopTemplates: { useTemplate: id => { selected = id; } },
+    UI: { ErrorMessage: message => { error = message; } },
+  });
+  vm.runInContext(section('applyTroopSelection', 'onOverview'), context);
+  assert.equal(context.applyTroopSelection('Deff#42'), true);
+  assert.equal(selected, '42');
+  assert.equal(context.applyTroopSelection('ungültig'), false);
+  assert.match(error, /Truppenvorlage/);
+});
+
+test('wählt ohne Truppenvorlage alle verfügbaren Einheiten aus', () => {
+  const units = [{ available: '42' }, { available: '17' }];
+  const context = vm.createContext({
+    $: value => typeof value === 'string'
+      ? { each: callback => units.forEach(unit => callback.call(unit)) }
+      : { attr: () => value.available, val: count => { value.selected = count; } },
+  });
+  vm.runInContext(section('applyTroopSelection', 'onOverview'), context);
+  assert.equal(context.applyTroopSelection(''), true);
+  assert.deepEqual(units.map(unit => unit.selected), ['42', '17']);
+});
+
 test('berechnet das Beispiel mit drei Angriffen und einem separaten Paket', () => {
   const planner = createPlanner({ 1: incoming(0), 2: incoming(4), 3: incoming(9), 4: incoming(28) });
   planner.context.planAtts();
@@ -238,4 +264,109 @@ test('liest relevante Angriffe unabhängig von der Sortierung und ignoriert die 
   vm.runInContext(source.slice(source.indexOf('  async function readNextIncs('), source.indexOf('  function parseIncomingArrivalAt(')), context);
   await context.readNextIncs();
   assert.deepEqual(Object.keys(JSON.parse(data.incs)), ['near']);
+});
+
+test('filtert nur nach Text und Dorfgruppe und lehnt alte Operatoren ab', () => {
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('  function matchesFilters('), source.indexOf('  async function readNextIncs(')), context);
+  const groups = { groupIdsByVillage: new Map([['42', new Set(['7'])]]) };
+  const filters = rule => ({ logic: 'and', rules: [rule] });
+  assert.equal(context.matchesFilters('Off Angriff', 42, filters({ field: 'text', operator: 'contains', value: 'off' }), groups), true);
+  assert.equal(context.matchesFilters('Off Angriff', 42, filters({ field: 'text', operator: 'not_contains', value: 'off' }), groups), false);
+  assert.equal(context.matchesFilters('Off Angriff', 42, filters({ field: 'group', operator: 'in', value: '7' }), groups), true);
+  assert.equal(context.matchesFilters('Off Angriff', 42, filters({ field: 'group', operator: 'not_in', value: '7' }), groups), false);
+  assert.equal(context.matchesFilters('', 42, filters({ field: 'text', operator: 'is_empty' }), groups), false);
+  assert.equal(context.matchesFilters('', 42, filters({ field: 'group', operator: 'no_group' }), groups), false);
+});
+
+test('erkennt die erste vollständige Zielkoordinate in eingefügtem Text', () => {
+  const context = vm.createContext({});
+  vm.runInContext(section('parseTargetCoordinates', 'getAttackName'), context);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.parseTargetCoordinates('Dorf (436|463) 500|500'))), { x: '436', y: '463' });
+  assert.equal(context.parseTargetCoordinates('1436|463'), null);
+  assert.equal(context.parseTargetCoordinates('436|4630'), null);
+  assert.equal(context.parseTargetCoordinates('436|46'), null);
+});
+
+test('zeigt die Einstellungen und speichert eingefügte Koordinaten', () => {
+  const elements = [];
+  class Element {
+    constructor(tag) { this.tag = tag; this.children = []; this.events = {}; this.attrs = {}; elements.push(this); }
+    attr(name, value) { if (value === undefined) return this.attrs[name]; this.attrs[name] = value; return this; }
+    addClass(value) { this.attrs.class = value; return this; }
+    css(values) { this.styles = { ...this.styles, ...values }; return this; }
+    text(value) { if (value === undefined) return this.content || ''; this.content = value; return this; }
+    val(value) { if (value === undefined) return this.value; this.value = value; return this; }
+    prop() { return this; }
+    on(name, callback) { this.events[name] = callback; return this; }
+    click(callback) { return this.on('click', callback); }
+    change(callback) { return this.on('change', callback); }
+    append(...children) { this.children.push(...children); return this; }
+    appendTo(parent) { $(parent).append(this); return this; }
+    prependTo(parent) { parent.prepend(this); return this; }
+    prepend(...children) { this.children.unshift(...children); return this; }
+    empty() { this.children = []; return this; }
+  }
+  const data = {
+    config: JSON.stringify({ rereadtime: 10, frontbuffer: 5, debug: 'false', filters: { logic: 'and', rules: [] } }),
+    target_list: JSON.stringify({ 0: { x: 500, y: 500 } }),
+    template: 'Deff#42',
+  };
+  const document = { head: {} };
+  const window = {};
+  const context = vm.createContext({
+    $, document, window,
+    TribalWars: { buildURL: () => '/game.php?screen=place&mode=templates' },
+    storageGet: (key, fallback) => data[key] ?? fallback,
+    storageSet: (key, value) => { data[key] = value; },
+    getSymbolStatus: () => 'offline',
+  });
+  function $(value) {
+    if (value instanceof Element) return value;
+    if (typeof value === 'string' && value.startsWith('<')) return new Element(value.slice(1, -1));
+    return new Element('selection');
+  }
+  vm.runInContext(section('parseTargetCoordinates', 'getAttackName') + section('init_UI', 'toggleRunning'), context);
+  context.init_UI();
+  const labels = elements.map(element => element.content);
+  for (const label of ['Auto: Raussteller', 'Bedingungen', 'Zeiten', 'Allgemeine Einstellungen', 'Deff']) {
+    assert.ok(labels.includes(label), label);
+  }
+  assert.ok(!labels.includes('Angriffe nur bei passenden Bedingungen rausstellen:'));
+  assert.ok(!labels.includes('Verknüpfung:'));
+  assert.ok(!labels.includes('Zurücksetzen'));
+  const actions = elements.find(element => element.attrs.class === 'raussteller-actions');
+  assert.deepEqual(actions.children.map(element => element.content), ['Start/Stop', 'Vorlage auswählen', 'Schließen']);
+  assert.equal(actions.children[2].styles['margin-left'], 'auto');
+  const addFilter = elements.find(element => element.content === '+ Bedingung');
+  addFilter.events.click();
+  const filterLabels = elements.map(element => element.content);
+  assert.ok(filterLabels.includes('enthält Text nicht'));
+  assert.ok(!filterLabels.includes('ist leer'));
+  assert.deepEqual(JSON.parse(data.config).filters.rules, [{ field: 'text', operator: 'contains', value: '' }]);
+  const target = elements.find(element => element.attrs['aria-label'] === 'Rausstell-Ziel');
+  target.val('Dorf (436|463) und 500|500');
+  target.events.input.call(target);
+  assert.equal(target.val(), '436|463');
+  assert.deepEqual(JSON.parse(data.target_list)[0], { x: '436', y: '463' });
+  assert.equal(data.template, 'Deff#42');
+});
+
+test('speichert die Auswahl auf der Truppenvorlagen-Seite', () => {
+  let handler;
+  let saved;
+  const button = {
+    attr() { return this; }, addClass() { return this; }, text() { return this; },
+    insertAfter() { return this; }, on(event, callback) { handler = callback; return this; },
+  };
+  const selected = { first() { return this; }, attr() { return '#42'; }, text() { return 'Deff'; } };
+  const context = vm.createContext({
+    $: selector => selector === '<button>' ? button : selector.includes('li.selected') ? selected : {},
+    storageSet: (key, value) => { saved = [key, value]; },
+    UI: {},
+  });
+  vm.runInContext(section('onTemplateOverview', 'applyTroopSelection'), context);
+  context.onTemplateOverview();
+  handler();
+  assert.deepEqual(saved, ['template', 'Deff#42']);
 });

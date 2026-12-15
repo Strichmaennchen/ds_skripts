@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.0.1
+// @version      1.0.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -14,7 +14,7 @@ $(function () {
     running: "false",
     debug: "false",
     filters: { logic: "and", rules: [] },
-    rereadtime: 20,
+    rereadtime: 10,
     frontbuffer: 2,
     backbuffer: 2,
   };
@@ -44,7 +44,7 @@ $(function () {
   storageSet("planned_atts", storageGet("planned_atts", JSON.stringify({
     0: [{ koords: { x: 0, y: 0 }, start: 0, end: 0, inc_id: [0], flag: "false" }],
   })));
-  storage.removeItem(storagePrefix + "template");
+  storageSet("template", storageGet("template", ""));
 
   const config = { ...DEFAULT_CONFIG, ...JSON.parse(storageGet("config")) };
   config.filters = config.filters && Array.isArray(config.filters.rules)
@@ -87,12 +87,7 @@ $(function () {
         const isUngrouped = group => /ungrouped|no group|ohne gruppe|keine gruppe/i.test(`${group.type} ${group.name}`);
         const isAllVillages = group => /^(all|alle|all villages|alle dörfer)$/i.test(group.name.trim()) ||
           (group.id === "0" && !isUngrouped(group));
-        const ungroupedGroup = groups.find(isUngrouped);
-        const allVillagesGroup = groups.find(isAllVillages);
         const namedGroups = groups.filter(group => !isUngrouped(group) && !isAllVillages(group));
-        const groupsToLoad = [...namedGroups];
-        if (ungroupedGroup) groupsToLoad.push(ungroupedGroup);
-        if (allVillagesGroup) groupsToLoad.push(allVillagesGroup);
 
         const villageIdsByGroup = new Map();
         const loadGroupVillages = async group => {
@@ -110,8 +105,8 @@ $(function () {
           );
           villageIdsByGroup.set(group.id, villageIds);
         };
-        for (let index = 0; index < groupsToLoad.length; index += 4) {
-          await Promise.all(groupsToLoad.slice(index, index + 4).map(loadGroupVillages));
+        for (let index = 0; index < namedGroups.length; index += 4) {
+          await Promise.all(namedGroups.slice(index, index + 4).map(loadGroupVillages));
         }
 
         const groupIdsByVillage = new Map();
@@ -122,16 +117,8 @@ $(function () {
           }
         }
 
-        let ungroupedVillageIds = ungroupedGroup
-          ? villageIdsByGroup.get(ungroupedGroup.id)
-          : null;
-        if (!ungroupedVillageIds && allVillagesGroup) {
-          ungroupedVillageIds = new Set(villageIdsByGroup.get(allVillagesGroup.id) || []);
-          for (const villageId of groupIdsByVillage.keys()) ungroupedVillageIds.delete(villageId);
-        }
-
         villageGroupsExpiresAt = Date.now() + 5 * 60 * 1000;
-        return { groups: namedGroups, groupIdsByVillage, ungroupedVillageIds };
+        return { groups: namedGroups, groupIdsByVillage };
       })().catch(error => {
         villageGroupsPromise = null;
         throw error;
@@ -167,9 +154,41 @@ $(function () {
       runId !== "0"
     ) {
       onInfoCommand();
-    } else if (screen == "place") {
+    } else if (screen == "place" && getPageAttribute("mode") !== "templates") {
       onPlaceCancel();
     }
+  }
+  if (getPageAttribute("screen") === "place" && getPageAttribute("mode") === "templates") {
+    onTemplateOverview();
+  }
+  function onTemplateOverview() {
+    $("<button>").attr("type", "button").addClass("btn").text("Für Raussteller benutzen")
+      .insertAfter($("#template_button"))
+      .on("click", function () {
+        const selected = $("#troop_template_list li.selected a").first();
+        const href = selected.attr("href") || "";
+        const id = href.split("#")[1];
+        if (!id) return;
+        storageSet("template", selected.text().trim() + "#" + id);
+        if (UI.SuccessMessage) UI.SuccessMessage("Truppenvorlage für den Raussteller ausgewählt.");
+      });
+  }
+  function applyTroopSelection(template) {
+    if (template) {
+      const id = template.slice(template.lastIndexOf("#") + 1);
+      try {
+        if (!id || !template.includes("#") || typeof TroopTemplates === "undefined") throw new Error("Vorlage nicht verfügbar");
+        TroopTemplates.useTemplate(id);
+        return true;
+      } catch (error) {
+        UI.ErrorMessage("Raussteller: Truppenvorlage konnte nicht geladen werden.");
+        return false;
+      }
+    }
+    $("#command-data-form input[id^='unit_input_'][data-all-count]").each(function() {
+      $(this).val($(this).attr("data-all-count"));
+    });
+    return true;
   }
   function onOverview() {
     add_log("onOverview");
@@ -332,10 +351,7 @@ $(function () {
       }
       sessionStorage.removeItem(refreshKey);
 
-      add_log("selecting all currently available units");
-      $("#command-data-form input[id^='unit_input_'][data-all-count]").each(function() {
-        $(this).val($(this).attr("data-all-count"));
-      });
+      if (!applyTroopSelection(storageGet("template", ""))) return;
       updatePlannedAttack(runId, { flag: "sending", statusAt: Date.now() });
       setTimeout(function () {
         if (!getPlannedAttack(runId)) return;
@@ -540,8 +556,9 @@ $(function () {
     );
   }
   function matchesFilters(attackName, villageId, filterSettings, groupData) {
+    const supportedOperators = { text: ["contains", "not_contains"], group: ["in", "not_in"] };
+    if ((filterSettings?.rules || []).some(rule => !supportedOperators[rule.field]?.includes(rule.operator))) return false;
     const rules = (filterSettings?.rules || []).filter(rule =>
-      !["contains", "not_contains", "in", "not_in"].includes(rule.operator) ||
       String(rule.value || "").trim() !== ""
     );
     if (!rules.length) return true;
@@ -554,8 +571,6 @@ $(function () {
         switch (rule.operator) {
           case "contains": return value !== "" && normalizedName.includes(value);
           case "not_contains": return value !== "" && !normalizedName.includes(value);
-          case "is_empty": return normalizedName === "";
-          case "is_not_empty": return normalizedName !== "";
           default: return false;
         }
       }
@@ -565,8 +580,6 @@ $(function () {
         switch (rule.operator) {
           case "in": return Boolean(rule.value) && villageGroups.has(String(rule.value));
           case "not_in": return Boolean(rule.value) && !villageGroups.has(String(rule.value));
-          case "has_group": return villageGroups.size > 0;
-          case "no_group": return groupData?.ungroupedVillageIds?.has(String(villageId)) || false;
           default: return false;
         }
       }
@@ -839,6 +852,10 @@ $(function () {
     }
     return bestTarget;
   }
+  function parseTargetCoordinates(value) {
+    const match = String(value).match(/(?:^|\D)(\d{3})\s*\|\s*(\d{3})(?!\d)/);
+    return match ? { x: match[1], y: match[2] } : null;
+  }
   function getAttackName(row) {
     var cell = $("td", row).eq(0);
     var incName = $(".quickedit-label", cell).first();
@@ -925,6 +942,7 @@ $(function () {
         top: "50%",
         transform: "translate(-50%, -50%)",
         width: "min(680px, calc(100vw - 24px))",
+        "box-sizing": "border-box",
         "max-height": "min(88vh, 760px)",
         overflow: "auto",
         "background-color": "#f4e4bc",
@@ -952,16 +970,31 @@ $(function () {
       if (event.key === "Escape" && settingsDivVisible) toggleSettingsVisibility();
     });
     const header = $("<div>").css({ display: "flex", "align-items": "center", "justify-content": "space-between" });
-    $("<h2>").text("Auto_Raussteller").css({ margin: "0 0 8px" }).appendTo(header);
+    $("<h2>").text("Auto: Raussteller").css({ margin: "0 0 8px" }).appendTo(header);
     $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Schließen")
       .text("×").on("click", toggleSettingsVisibility).appendTo(header);
     settingsDiv.append(header);
     $("<style>").text(`
       .raussteller-dialog .input { max-width: 100%; box-sizing: border-box; }
-      .raussteller-dialog .vis td { vertical-align: top; }
+      .raussteller-dialog .vis td { vertical-align: middle; }
+      .raussteller-dialog .raussteller-section td { padding-top: 12px; font-weight: bold; }
+      .raussteller-filter-editor { display: grid; gap: 6px; }
+      .raussteller-filter-editor > :empty { display: none; }
+      .raussteller-filter-header, .raussteller-filter-row {
+        display: grid; grid-template-columns: minmax(100px, 1fr) minmax(130px, 1.3fr) minmax(120px, 1.2fr) 32px;
+        gap: 6px; align-items: center; padding: 6px;
+      }
+      .raussteller-filter-header { font-weight: bold; border-bottom: 1px solid #ad8b60; }
+      .raussteller-filter-row { background: rgba(255,255,255,.25); border-bottom: 1px solid rgba(139,90,43,.2); }
+      .raussteller-filter-row:nth-child(even) { background: rgba(139,90,43,.08); }
+      .raussteller-filter-row .input { width: 100%; min-width: 0; }
+      .raussteller-filter-row button { width: 32px; }
+      .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
       @media (max-width: 600px) {
-        .raussteller-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-        .raussteller-filter-row .input { width: 100%; min-width: 0; }
+        .raussteller-filter-header { display: none; }
+        .raussteller-filter-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; }
+        .raussteller-filter-row .raussteller-filter-value { grid-column: 1 / 3; }
+        .raussteller-filter-row button { grid-column: 3; grid-row: 1 / 3; }
       }
     `).appendTo(document.head);
     //Body
@@ -971,6 +1004,10 @@ $(function () {
         .append($("<td>").append(desc))
         .append($("<td>").append(content))
         .appendTo(settingsTable);
+    }
+    function addSection(title) {
+      $("<tr>").addClass("raussteller-section")
+        .append($("<td>").attr("colspan", 2).text(title)).appendTo(settingsTable);
     }
     var input_rereadtime = $("<input>")
       .attr("type", "number")
@@ -1007,30 +1044,27 @@ $(function () {
         storageSet("config", JSON.stringify(config));
         console.log(storageGet("config"));
       });
-    var input_target_x = $("<input>")
-      .attr("type", "text")
-      .val(JSON.parse(storageGet("target_list"))["0"]["x"])
+    const storedTarget = JSON.parse(storageGet("target_list"))["0"];
+    const inputTarget = $("<input>").attr("type", "text").addClass("input")
+      .attr("aria-label", "Rausstell-Ziel")
+      .val(`${storedTarget.x}|${storedTarget.y}`)
       .on("input", function () {
-        if (parseInt($(this).val()) > 0) {
-          var target_list = JSON.parse(storageGet("target_list"));
-          target_list["0"]["x"] = $(this).val();
-          storageSet("target_list", JSON.stringify(target_list));
-        }
-      });
-    var input_target_y = $("<input>")
-      .attr("type", "text")
-      .val(JSON.parse(storageGet("target_list"))["0"]["y"])
-      .on("input", function () {
-        if (parseInt($(this).val()) > 0) {
-          var target_list = JSON.parse(storageGet("target_list"));
-          target_list["0"]["y"] = $(this).val();
-          storageSet("target_list", JSON.stringify(target_list));
-        }
+        const target = parseTargetCoordinates($(this).val());
+        $(this).attr("aria-invalid", target ? "false" : "true");
+        if (!target) return;
+        const targetList = JSON.parse(storageGet("target_list"));
+        targetList["0"] = target;
+        storageSet("target_list", JSON.stringify(targetList));
+        $(this).val(`${target.x}|${target.y}`);
+      }).on("blur", function () {
+        const target = JSON.parse(storageGet("target_list"))["0"];
+        $(this).val(`${target.x}|${target.y}`).attr("aria-invalid", "false");
       });
     const filterSettings = JSON.parse(storageGet("config")).filters;
-    const filterRows = $("<div>").css({ display: "grid", gap: "6px" });
+    const filterRows = $("<div>");
     const filterStatus = $("<span>").css({ display: "block", "margin-top": "4px" });
-    const filterLogic = $("<select>").addClass("input").append(
+    const legacyFilterWarning = $("<span>").css({ color: "#8b241a" });
+    const filterLogic = $("<select>").addClass("input").attr("aria-label", "Verknüpfung der Bedingungen").append(
       $("<option>").val("and").text("Alle Bedingungen erfüllen (UND)"),
       $("<option>").val("or").text("Mindestens eine Bedingung erfüllen (ODER)")
     ).val(filterSettings.logic).on("change", function() {
@@ -1047,28 +1081,29 @@ $(function () {
 
     function renderFilterRules() {
       filterRows.empty();
+      legacyFilterWarning.text(filterSettings.rules.some(rule =>
+        !(rule.field === "text" ? ["contains", "not_contains"] : rule.field === "group" ? ["in", "not_in"] : []).includes(rule.operator)
+      ) ? "Nicht unterstützte Bedingungen bitte ändern oder entfernen; bis dahin werden keine Angriffe berücksichtigt." : "");
       filterSettings.rules.forEach((rule, index) => {
-        const row = $("<div>").addClass("raussteller-filter-row vis_item").css({
-          display: "grid",
-          "grid-template-columns": "minmax(100px, 1fr) minmax(140px, 1.4fr) minmax(130px, 1.3fr) auto",
-          gap: "6px",
-          "align-items": "center",
-        });
+        const row = $("<div>").addClass("raussteller-filter-row");
         const field = $("<select>").addClass("input")
           .append($("<option>").val("text").text("Angriffsname"), $("<option>").val("group").text("Dorfgruppe"))
           .val(rule.field || "text");
         const operators = rule.field === "group"
-          ? [["in", "ist in Gruppe"], ["not_in", "ist nicht in Gruppe"], ["has_group", "hat irgendeine Gruppe"], ["no_group", "hat keine Gruppe"]]
-          : [["contains", "enthält Text"], ["not_contains", "enthält keinen Text"], ["is_empty", "ist leer"], ["is_not_empty", "ist nicht leer"]];
-        const operator = $("<select>").addClass("input");
+          ? [["in", "Ist in Gruppe"], ["not_in", "Ist nicht in Gruppe"]]
+          : [["contains", "enthält Text"], ["not_contains", "enthält Text nicht"]];
+        const operator = $("<select>").addClass("input").attr("aria-label", "Bedingung");
+        if (!operators.some(([value]) => value === rule.operator)) {
+          operator.append($("<option>").val("").text("Bedingung wählen").prop("disabled", true));
+        }
         operators.forEach(([value, label]) => operator.append($("<option>").val(value).text(label)));
-        operator.val(rule.operator || operators[0][0]);
+        operator.val(operators.some(([value]) => value === rule.operator) ? rule.operator : "");
 
         let valueControl = $("<span>");
         if (["contains", "not_contains"].includes(rule.operator)) {
-          valueControl = $("<input>").attr("type", "text").addClass("input").attr("placeholder", "Suchtext").val(rule.value || "");
+          valueControl = $("<input>").attr("type", "text").addClass("input").attr("aria-label", "Suchtext").attr("placeholder", "Suchtext").val(rule.value || "");
         } else if (["in", "not_in"].includes(rule.operator)) {
-          valueControl = $("<select>").addClass("input");
+          valueControl = $("<select>").addClass("input").attr("aria-label", "Dorfgruppe auswählen");
           valueControl.append($("<option>").val("").text(availableGroups ? "Gruppe wählen" : "Gruppen werden geladen…"));
           (availableGroups || []).forEach(group => valueControl.append($("<option>").val(group.id).text(group.name)));
           valueControl.val(rule.value || "");
@@ -1094,13 +1129,13 @@ $(function () {
           rule.value = $(this).val();
           saveFilters();
         });
-        const remove = $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Bedingung entfernen").text("−")
+        const remove = $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Bedingung entfernen").attr("title", "Bedingung entfernen").text("−")
           .on("click", function() {
             filterSettings.rules.splice(index, 1);
             saveFilters();
             renderFilterRules();
           });
-        row.append(field, operator, valueControl, remove).appendTo(filterRows);
+        row.append(field.attr("aria-label", "Merkmal"), operator, valueControl.addClass("raussteller-filter-value"), remove).appendTo(filterRows);
       });
       if (!filterSettings.rules.length) filterRows.append($("<span>").text("Keine Filter aktiv; alle Angriffe werden berücksichtigt."));
     }
@@ -1128,55 +1163,55 @@ $(function () {
       });
     renderFilterRules();
     if (filterSettings.rules.some(rule => rule.field === "group")) loadGroupsForFilter();
-    const filterEditor = $("<div>").append(filterLogic, filterRows, addFilterButton, filterStatus);
+    const filterHeader = $("<div>").addClass("raussteller-filter-header")
+      .append($("<span>").text("Merkmal"), $("<span>").text("Bedingung"), $("<span>").text("Wert"), $("<span>"));
+    const filterEditor = $("<div>").addClass("raussteller-filter-editor").append(
+      $("<div>").append(filterLogic),
+      filterHeader, filterRows, $("<div>").append(addFilterButton), legacyFilterWarning, filterStatus
+    );
 
     $(
       "option[value=" + JSON.parse(storageGet("config")).debug + "]",
       select_debug
     ).prop("selected", true);
 
-    $("<tr>")
-      .append(
-        $("<td>")
-          .attr("colspan", 2)
-          .append(
-            $("<span>").attr("style", "font-weight: bold;").text("Allgemein:")
-          )
-      )
-      .appendTo(settingsTable);
-    addRow($("<span>").text("Angriffe nur bei passenden Bedingungen rausstellen:"), filterEditor);
-    addRow($("<span>").text("Debugmodus: "), select_debug);
-    $("<tr>")
-      .append(
-        $("<td>")
-          .attr("colspan", 2)
-          .append(
-            $("<span>").attr("style", "font-weight: bold;").text("Zeiten:")
-          )
-      )
-      .appendTo(settingsTable);
+    addSection("Bedingungen");
+    $("<tr>").append($("<td>").attr("colspan", 2).append(filterEditor)).appendTo(settingsTable);
+    addSection("Zeiten");
     addRow(
       $("<span>").text("Die nächsten x Minuten einlesen: "),
       input_rereadtime
     );
     addRow($("<span>").text("Angstsekunden/Puffer (>0): "), input_buffertime);
-    addRow(
-      $("<span>").text("Rausstell-Ziel"),
-      $("<div>").append(input_target_x).append(input_target_y)
-    );
+    addSection("Allgemeine Einstellungen");
+    addRow($("<span>").text("Rausstell-Ziel:"), inputTarget);
+    const templateName = $("<span>");
+    function updateTemplateName() {
+      const template = storageGet("template", "");
+      templateName.text(template ? template.slice(0, template.lastIndexOf("#")) : "Keine Vorlage ausgewählt");
+    }
+    const chooseTemplate = $("<a>").addClass("btn").attr("target", "_blank").attr("rel", "noopener")
+      .attr("href", TribalWars.buildURL("GET", "place", { mode: "templates" })).text("Vorlage auswählen");
+    updateTemplateName();
+    $(window).on("focus.raussteller", updateTemplateName);
+    addRow($("<span>").text("Truppenvorlage:"), templateName);
+    addRow($("<span>").text("Debugmodus:"), select_debug);
     //Foot
+    const actions = $("<div>").addClass("raussteller-actions").appendTo(settingsDiv);
     $("<button>").addClass("btn")
       .text("Start/Stop")
       .click(function () {
         toggleRunning();
       })
-      .appendTo(settingsDiv);
+      .appendTo(actions);
+    chooseTemplate.appendTo(actions);
     $("<button>").addClass("btn")
+      .css({ "margin-left": "auto" })
       .text("Schließen")
       .click(function () {
         toggleSettingsVisibility();
       })
-      .appendTo(settingsDiv);
+      .appendTo(actions);
   }
   function toggleRunning() {
     var config = JSON.parse(storageGet("config"));
