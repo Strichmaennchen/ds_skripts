@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.2.1
+// @version      1.2.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -713,11 +713,11 @@ $(function () {
       if (firstCell.find(".raussteller-icon").length === 0) {
         const iconContainer = $(".icon-container", firstCell);
         const launchTime = timestamp - (config.frontbuffer * 1000);
-        const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird noch rausgestellt — Rausstellung um ${formatServerTime(launchTime)}">🧤</span>`);
+        const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird um ${formatServerTime(launchTime)} rausgestellt">🧤</span>`);
         UI.ToolTip(rausstellerIcon);
         iconContainer.children().first().after(rausstellerIcon);
       } else {
-        firstCell.find(".raussteller-icon").attr("title", `Wird noch rausgestellt — Rausstellung um ${formatServerTime(timestamp - (config.frontbuffer * 1000))}`);
+        firstCell.find(".raussteller-icon").attr("title", `Wird um ${formatServerTime(timestamp - (config.frontbuffer * 1000))} rausgestellt`);
         UI.ToolTip(firstCell.find(".raussteller-icon"));
       }
 
@@ -813,7 +813,7 @@ $(function () {
       if (!icon.length) return;
 
       if (!attack) {
-        icon.attr("title", "Wird noch rausgestellt");
+        icon.attr("title", "Wird um unbekannte Zeit rausgestellt");
       } else {
         const schedule = getAttackSchedule(attack, config);
         if (attack.flag === "true") {
@@ -824,7 +824,7 @@ $(function () {
         } else if (["sending", "submitted"].includes(attack.flag)) {
           icon.attr("title", `Wurde rausgestellt, wartet auf Abbruch — Abbruch um ${formatServerTime(schedule.cancelAt)}`);
         } else {
-          icon.attr("title", `Wird noch rausgestellt — Rausstellung um ${formatServerTime(schedule.launchAt)}`);
+          icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         }
       }
       UI.ToolTip(icon);
@@ -1381,7 +1381,9 @@ $(function () {
       debug: settings.debug === "true",
       readNextMinutes: settings.rereadtime,
       fearSeconds: settings.frontbuffer,
-      targetCoords: target,
+      targetCoords: target && Number.isFinite(Number(target.x)) && Number.isFinite(Number(target.y))
+        ? `${target.x}|${target.y}`
+        : "Nicht konfiguriert",
       filters: settings.filters,
       troopTemplate: {
         name: templateName,
