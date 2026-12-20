@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.0.9
+// @version      1.1.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -276,6 +276,7 @@ $(function () {
                 const timestamp = JSON.parse(storageGet("timestamp"));
                 timestamp[runId] = {
                   villageId,
+                  koords: { x: plannedAttack.koords.x, y: plannedAttack.koords.y },
                   start: schedule.launchAt + config.frontbuffer * 1000,
                   cancel: schedule.cancelAt,
                   returnAt: schedule.returnAt,
@@ -294,9 +295,9 @@ $(function () {
                   "village=" +
                   villageId +
                   "&screen=place&x=" +
-                  plannedAttack.koords.x +
+                  encodeURIComponent(plannedAttack.koords.x) +
                   "&y=" +
-                  plannedAttack.koords.y +
+                  encodeURIComponent(plannedAttack.koords.y) +
                   "&raus=" + encodeURIComponent(runId);
 
                 const win = window.open(link, "_blank");
@@ -387,6 +388,24 @@ $(function () {
       sessionStorage.removeItem(refreshKey);
 
       if (!applyTroopSelection(storageGet("template", ""))) return;
+
+      const timestampTarget = JSON.parse(storageGet("timestamp"))[runId];
+      const plannedAttacksAfterPrepare = JSON.parse(storageGet("planned_atts"));
+      const plannedAttack = (plannedAttacksAfterPrepare[villageId] || [])
+        .find(attack => attack.runId === runId);
+      const targetCoords = plannedAttack?.koords;
+      if (targetCoords?.x != null && targetCoords?.y != null) {
+        $("input[name='target_type'][value='coord']").prop("checked", true).trigger("change");
+        $("#inputx").val(String(targetCoords.x)).trigger("change");
+        $("#inputy").val(String(targetCoords.y)).trigger("change");
+        $("input[name='x']").val(String(targetCoords.x));
+        $("input[name='y']").val(String(targetCoords.y));
+      } else if (timestampTarget?.koords?.x != null && timestampTarget?.koords?.y != null) {
+        $("input[name='target_type'][value='coord']").prop("checked", true).trigger("change");
+        $("#inputx").val(String(timestampTarget.koords.x)).trigger("change");
+        $("#inputy").val(String(timestampTarget.koords.y)).trigger("change");
+      }
+
       updatePlannedAttack(runId, { flag: "sending", statusAt: Date.now() });
       setTimeout(function () {
         if (!getPlannedAttack(runId)) return;
