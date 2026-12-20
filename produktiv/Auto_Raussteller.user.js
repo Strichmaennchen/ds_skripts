@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.6
+// @version      1.1.7
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -365,6 +365,8 @@ $(function () {
 
     const config = JSON.parse(storageGet("config"));
     sessionStorage.setItem("ds_raussteller_active_" + runId, "true");
+    sessionStorage.setItem("ds_raussteller_active_" + villageId, "true");
+    sessionStorage.setItem("ds_raussteller_pending_" + villageId, runId);
     const refreshKey = "ds_raussteller_refreshed_" + runId;
     const prepareAttack = () => {
       const plannedAttacks = JSON.parse(storageGet("planned_atts"));
@@ -452,17 +454,21 @@ $(function () {
   }
   function onConfirm() {
     const villageId = getPageAttribute("village");
-    const runId = new URLSearchParams(window.location.search).get("raus") || "1";
+    const urlRunId = new URLSearchParams(window.location.search).get("raus");
+    const pendingKey = "ds_raussteller_pending_" + villageId;
+    const runId = urlRunId || sessionStorage.getItem(pendingKey) || "1";
     const runSessionKey = "ds_raussteller_active_" + runId;
-    const legacySessionKey = "ds_raussteller_active_" + villageId;
-    const isLegacyRun = runId === "1" && sessionStorage.getItem(legacySessionKey) === "true";
-    if (sessionStorage.getItem(runSessionKey) !== "true" && !isLegacyRun) {
+    const villageSessionKey = "ds_raussteller_active_" + villageId;
+    const isScriptRun = sessionStorage.getItem(runSessionKey) === "true" ||
+      sessionStorage.getItem(villageSessionKey) === "true";
+    if (!isScriptRun) {
          add_log("Abschicken ignoriert: Keine Skript-Session vorhanden");
          return;
     }
     // IMMEDIATE CLEANUP so subsequent manual actions in this tab don't trigger it
     sessionStorage.removeItem(runSessionKey);
-    if (isLegacyRun) sessionStorage.removeItem(legacySessionKey);
+    sessionStorage.removeItem(villageSessionKey);
+    sessionStorage.removeItem(pendingKey);
 
     const config = JSON.parse(storageGet("config"));
     const timestamps = JSON.parse(storageGet("timestamp"));
