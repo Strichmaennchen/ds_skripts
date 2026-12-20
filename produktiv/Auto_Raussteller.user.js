@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.8
+// @version      1.1.9
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -244,6 +244,7 @@ $(function () {
           await readNextIncs();
           deleteOldIncs();
           planAtts();
+          updateRausstellerTooltips();
           const plannedAttacks = JSON.parse(storageGet("planned_atts"));
           add_log("Geplante Rausstellaktionen werden geprüft");
           for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
@@ -711,9 +712,13 @@ $(function () {
       const firstCell = $("td", row).first();
       if (firstCell.find(".raussteller-icon").length === 0) {
         const iconContainer = $(".icon-container", firstCell);
-        const rausstellerIcon = $('<span class="raussteller-icon" style="font-size: 18px;" title="Wird rausgestellt">🧤</span>');
+        const launchTime = timestamp - (config.frontbuffer * 1000);
+        const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird rausgestellt um ${formatServerTime(launchTime)}">🧤</span>`);
         UI.ToolTip(rausstellerIcon);
         iconContainer.children().first().after(rausstellerIcon);
+      } else {
+        firstCell.find(".raussteller-icon").attr("title", `Wird rausgestellt um ${formatServerTime(timestamp - (config.frontbuffer * 1000))}`);
+        UI.ToolTip(firstCell.find(".raussteller-icon"));
       }
 
       add_log("Eingehender Angriff erkannt: Dorf " + villageId + ", Koordinaten " + villageCoords.x + "|" + villageCoords.y);
@@ -780,6 +785,44 @@ $(function () {
     }
     storageSet("planned_atts", JSON.stringify(plannedAttacks));
     add_log("Veraltete geplante Rausstellaktionen entfernt: " + counter);
+  }
+  function formatServerTime(timestamp) {
+    if (!Number.isFinite(Number(timestamp))) return "unbekannte Zeit";
+    return new Date(Number(timestamp)).toLocaleTimeString("de-DE", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  }
+  function updateRausstellerTooltips() {
+    const config = JSON.parse(storageGet("config") || '{}');
+    const plannedAttacks = JSON.parse(storageGet("planned_atts") || '{}');
+    const table = $("#incomings_table");
+    if (!table[0]) return;
+
+    $("tr.nowrap", table).each(function() {
+      const row = this;
+      const incId = getIncID(row);
+      if (!incId) return;
+
+      let launchAt = null;
+      for (const attacks of Object.values(plannedAttacks)) {
+        const attack = attacks.find(item => (item.inc_id || []).map(String).includes(String(incId)));
+        if (attack) {
+          launchAt = getAttackSchedule(attack, config).launchAt;
+          break;
+        }
+      }
+
+      const icon = $("td", row).first().find(".raussteller-icon");
+      if (icon.length) {
+        icon.attr("title", launchAt != null
+          ? `Wird rausgestellt um ${formatServerTime(launchAt)}`
+          : "Rausstellzeit wird berechnet");
+        UI.ToolTip(icon);
+      }
+    });
   }
   function getAttackSchedule(attack, config) {
     const puffer = Number(config.frontbuffer) * 1000;
