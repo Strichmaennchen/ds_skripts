@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.0.7
+// @version      1.0.8
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -24,6 +24,7 @@ $(function () {
   let groupCatalogExpiresAt = 0;
   let villageGroupsPromise;
   let villageGroupsExpiresAt = 0;
+  let serverClockCache = null;
   //Speicherfunktionen
   function storageGet(key, defaultValue) {
     var value = storage.getItem(storagePrefix + key);
@@ -32,10 +33,36 @@ $(function () {
   function storageSet(key, val) {
     storage.setItem(storagePrefix + key, val);
   }
+  function getServerDateTimeText() {
+    const dateElement = $("#serverDate").text().trim();
+    const timeElement = $("#serverTime").text().trim();
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(dateElement) && /^\d{1,2}:\d{2}:\d{2}$/.test(timeElement)) {
+      return { date: dateElement, time: timeElement };
+    }
+
+    const bodyText = $("body").text();
+    const match = bodyText.match(/Serverzeit:\s*(\d{1,2}:\d{2}:\d{2})\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    if (match) return { date: match[2], time: match[1] };
+
+    return { date: "", time: "" };
+  }
   function getServerNow() {
-    const now = window.Timing?.getCurrentServerTime();
-    if (!Number.isFinite(now)) throw new Error("Spielzeit ist nicht verfügbar.");
-    return now;
+    if (typeof window.Timing?.getCurrentServerTime === "function") {
+      const now = Number(window.Timing.getCurrentServerTime());
+      if (Number.isFinite(now)) return now;
+    }
+
+    const serverTime = getServerDateTimeText();
+    const date = serverTime.date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const time = serverTime.time.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+    if (!date || !time) throw new Error("Spielzeit ist nicht verfügbar.");
+
+    const serverWall = Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1]), Number(time[1]), Number(time[2]), Number(time[3]));
+    const signature = `${serverTime.date}|${serverTime.time}`;
+    if (!serverClockCache || serverClockCache.signature !== signature) {
+      serverClockCache = { signature, serverWall, localWall: Date.now() };
+    }
+    return serverClockCache.serverWall + (Date.now() - serverClockCache.localWall);
   }
   storageSet("target_list", storageGet("target_list", JSON.stringify({ 0: { x: 500, y: 500 } })));
   storageSet("config", storageGet("config", JSON.stringify(DEFAULT_CONFIG)));
@@ -513,7 +540,7 @@ $(function () {
       };
       const sentAt = parseCommandSentAt(
         getValue("Ankunft:"), getValue("Dauer:"),
-        $("#serverDate").text().trim(), $("#serverTime").text().trim(), getServerNow()
+        getServerDateTimeText().date, getServerDateTimeText().time, getServerNow()
       );
       if (sentAt === null) {
         UI.ErrorMessage("Raussteller: Abschickzeit konnte nicht aus dem Befehl gelesen werden. Bitte Befehl manuell abbrechen.");
@@ -624,7 +651,7 @@ $(function () {
 
       const timestamp = parseIncomingArrivalAt(
         row.cells[arrivalIndex]?.textContent.trim() || "",
-        $("#serverDate").text().trim(), $("#serverTime").text().trim(), getServerNow()
+        getServerDateTimeText().date, getServerDateTimeText().time, getServerNow()
       );
       if (timestamp === null) throw new Error("Ankunftszeit konnte nicht gelesen werden.");
       const timeLeft = (timestamp - getServerNow()) / 1000;
