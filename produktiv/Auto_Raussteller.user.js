@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.7
+// @version      1.3.8
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -1448,7 +1448,11 @@ $(function () {
       storageSet("planned_atts", JSON.stringify(plannedAttacks));
     }
 
-    if (clearIncomingCache) storageSet("incs", "{}");
+    if (clearIncomingCache) {
+      storageSet("incs", "{}");
+      storageSet("planned_atts", "{}");
+      storageSet("timestamp", "{}");
+    }
 
     const settings = normalizeAndStoreSettings();
     const template = storageGet("template", "");
@@ -1480,6 +1484,7 @@ $(function () {
     const config = normalizeAndStoreSettings();
     config.running = config.running === "true" ? "false" : "true";
     storageSet("config", JSON.stringify(config));
+    clearRunningState();
     applyCurrentRuntimeSettings(true);
     add_log("Aktivierungszustand gesetzt: " + (config.running === "true" ? "Aktiv" : "Gestoppt"));
     location.reload();
@@ -1488,9 +1493,15 @@ $(function () {
     const config = normalizeAndStoreSettings();
     config.running = "true";
     storageSet("config", JSON.stringify(config));
+    clearRunningState();
     applyCurrentRuntimeSettings(true);
     add_log("Aktivierungszustand gesetzt: Aktiv (Restart)");
     location.reload();
+  }
+  function clearRunningState() {
+    storageSet("incs", "{}");
+    storageSet("planned_atts", "{}");
+    storageSet("timestamp", "{}");
   }
   function getSymbolStatus() {
     if (JSON.parse(storageGet("config")).running === "true") {
