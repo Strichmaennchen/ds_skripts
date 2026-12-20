@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.1
+// @version      1.3.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -715,12 +715,14 @@ $(function () {
       if (firstCell.find(".raussteller-icon").length === 0) {
         const iconContainer = $(".icon-container", firstCell);
         const launchTime = timestamp - (config.frontbuffer * 1000);
-        const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird um ${formatServerTime(launchTime)} rausgestellt">🧤</span>`);
-        UI.ToolTip(rausstellerIcon);
+        const rausstellerIcon = $('<span class="raussteller-icon" style="font-size: 18px;">🧤</span>');
+        setRausstellerTooltip(rausstellerIcon, `Wird um ${formatServerTime(launchTime)} rausgestellt`);
         iconContainer.children().first().after(rausstellerIcon);
       } else {
-        firstCell.find(".raussteller-icon").attr("title", `Wird um ${formatServerTime(timestamp - (config.frontbuffer * 1000))} rausgestellt`);
-        UI.ToolTip(firstCell.find(".raussteller-icon"));
+        setRausstellerTooltip(
+          firstCell.find(".raussteller-icon"),
+          `Wird um ${formatServerTime(timestamp - (config.frontbuffer * 1000))} rausgestellt`
+        );
       }
 
 
@@ -791,6 +793,12 @@ $(function () {
     storageSet("planned_atts", JSON.stringify(plannedAttacks));
     add_log_object("Veraltete geplante Rausstellaktionen entfernt", String(counter));
   }
+  function setRausstellerTooltip(icon, text) {
+    icon.attr("title", text);
+    icon.attr("data-title", text);
+    icon.removeAttr("aria-label");
+    UI.ToolTip(icon);
+  }
   function formatServerTime(timestamp) {
     if (!Number.isFinite(Number(timestamp))) return "unbekannte Zeit";
     const date = new Date(Number(timestamp));
@@ -853,23 +861,22 @@ $(function () {
       if (!icon.length) return;
 
       if (!attack) {
-        icon.attr("title", "Wird um unbekannte Zeit rausgestellt");
+        setRausstellerTooltip(icon, "Wird um unbekannte Zeit rausgestellt");
       } else {
         const schedule = getAttackSchedule(attack, config);
         if (attack.flag === "canceled") {
           const canceledAt = Number.isFinite(Number(attack.canceledAt))
             ? Number(attack.canceledAt)
             : schedule.cancelAt;
-          icon.attr("title", `Wurde rausgestellt und abgebrochen — Abbruch um ${formatServerTime(canceledAt)}`);
-        } else if (["sending", "sended"].includes(attack.flag)) {
-          icon.attr("title", `Wurde rausgestellt, Abbruch um ${formatServerTime(schedule.cancelAt)}`);
+          setRausstellerTooltip(icon, `Wurde rausgestellt und abgebrochen — Abbruch um ${formatServerTime(canceledAt)}`);
+        } else if (attack.flag === "sended") {
+          setRausstellerTooltip(icon, `Wurde rausgestellt, Abbruch um ${formatServerTime(schedule.cancelAt)}`);
         } else if (attack.flag === "sending") {
-          icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
+          setRausstellerTooltip(icon, `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         } else {
-          icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
+          setRausstellerTooltip(icon, `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         }
       }
-      UI.ToolTip(icon);
     });
   }
   function getAttackSchedule(attack, config) {
