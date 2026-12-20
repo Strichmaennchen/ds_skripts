@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.0.2
+// @version      1.0.7
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -593,8 +593,12 @@ $(function () {
     add_log("reading next incs...");
     const table = $("#incomings_table");
     const rows = $("tr", table).slice(1);
-    const arrivalIndex = [...table[0].querySelectorAll("tr:first-child th")]
-      .findIndex(header => header.textContent.trim() === "Ankunft");
+    const headerRow = [...table[0].querySelectorAll("tr")].find(row =>
+      [...row.querySelectorAll(":scope > th")].some(header => header.textContent.trim() === "Ankunft")
+    );
+    const arrivalIndex = headerRow
+      ? [...headerRow.querySelectorAll(":scope > th")].findIndex(header => header.textContent.trim() === "Ankunft")
+      : -1;
     if (arrivalIndex < 0) throw new Error("Ankunftsspalte nicht gefunden.");
     const config = JSON.parse(storageGet("config"));
     const needsGroups = config.filters.rules.some(rule => rule.field === "group");
@@ -610,6 +614,7 @@ $(function () {
     for (let current = 0; current < rows.length; current++) {
       const row = rows[current];
       if (!row.cells.length || !row.querySelector("td")) continue;
+      if (!row.classList.contains("nowrap")) continue;
       const attackName = getAttackName(row);
       const villageId = getVillageID(row);
       if (!matchesFilters(attackName, villageId, config.filters, groupData)) {
