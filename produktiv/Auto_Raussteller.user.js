@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.3
+// @version      1.3.5
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -788,8 +788,19 @@ $(function () {
     const config = JSON.parse(storageGet("config"));
     for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
       plannedAttacks[villageId] = attacks.filter(attack => {
-        if (getAttackSchedule(attack, config).returnAt + 5000 < now) {
+        const schedule = getAttackSchedule(attack, config);
+        const expirationAt = Number.isFinite(Number(attack.returnAt))
+          ? Number(attack.returnAt)
+          : schedule.returnAt;
+        if (expirationAt + 5000 < now) {
           counter++;
+          add_log_object("Veraltete Rausstellaktion entfernt", {
+            villageId,
+            attackIds: attack.inc_id || [],
+            status: formatAttackStatus(attack.flag),
+            returnAt: formatServerDateTime(expirationAt),
+            reason: "returnAt abgelaufen",
+          });
           return false;
         }
         return true;
@@ -942,6 +953,11 @@ $(function () {
       if (!plannedAttacks[villageId]) plannedAttacks[villageId] = [];
       const villageAttacks = plannedAttacks[villageId];
       if (villageAttacks.some(attack => (attack.inc_id || []).map(String).includes(incId))) continue;
+
+      const alreadyPlannedGlobally = Object.values(plannedAttacks).some(attacks =>
+        attacks.some(attack => (attack.inc_id || []).map(String).includes(incId))
+      );
+      if (alreadyPlannedGlobally) continue;
 
       const coveringAttack = villageAttacks.find(attack => {
         if (attack.flag !== "canceled") return false;
