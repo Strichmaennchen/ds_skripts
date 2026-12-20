@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.0.8
+// @version      1.0.9
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -24,6 +24,7 @@ $(function () {
   let groupCatalogExpiresAt = 0;
   let villageGroupsPromise;
   let villageGroupsExpiresAt = 0;
+  let villageGroupsCacheKey = "";
   let serverClockCache = null;
   //Speicherfunktionen
   function storageGet(key, defaultValue) {
@@ -107,37 +108,39 @@ $(function () {
     return groupCatalogPromise;
   }
 
-  async function loadVillageGroups() {
-    if (!villageGroupsPromise || Date.now() >= villageGroupsExpiresAt) {
+  async function loadVillageGroups(filterRules = []) {
+    const selectedGroupIds = [...new Set(filterRules
+      .filter(rule => rule.field === "group" && rule.value)
+      .map(rule => String(rule.value)))].sort();
+    const cacheKey = selectedGroupIds.join(",");
+    if (!cacheKey) return { groups: [], groupIdsByVillage: new Map() };
+
+    if (!villageGroupsPromise || Date.now() >= villageGroupsExpiresAt || villageGroupsCacheKey !== cacheKey) {
+      villageGroupsCacheKey = cacheKey;
       villageGroupsPromise = (async () => {
         const groups = await loadGroupCatalog();
-        const isUngrouped = group => /ungrouped|no group|ohne gruppe|keine gruppe/i.test(`${group.type} ${group.name}`);
-        const isAllVillages = group => /^(all|alle|all villages|alle dörfer)$/i.test(group.name.trim()) ||
-          (group.id === "0" && !isUngrouped(group));
-        const namedGroups = groups.filter(group => !isUngrouped(group) && !isAllVillages(group));
-
+        const selectedGroups = groups.filter(group => selectedGroupIds.includes(String(group.id)));
         const villageIdsByGroup = new Map();
-        const loadGroupVillages = async group => {
-          const url = TribalWars.buildURL("GET", "overview_villages", {
-            mode: "combined",
-            group: group.id,
-          });
-          const response = await fetch(url, { credentials: "include" });
-          if (!response.ok) throw new Error(`Dörfer der Gruppe „${group.name}“ konnten nicht geladen werden.`);
-          const html = await response.text();
-          const doc = new DOMParser().parseFromString(html, "text/html");
-          const villageIds = new Set(
-            [...doc.querySelectorAll("#combined_table .quickedit-vn[data-id]")]
-              .map(element => element.getAttribute("data-id"))
-          );
-          villageIdsByGroup.set(group.id, villageIds);
-        };
-        for (let index = 0; index < namedGroups.length; index += 4) {
-          await Promise.all(namedGroups.slice(index, index + 4).map(loadGroupVillages));
+
+        for (let index = 0; index < selectedGroups.length; index += 4) {
+          await Promise.all(selectedGroups.slice(index, index + 4).map(async group => {
+            const url = TribalWars.buildURL("GET", "overview_villages", {
+              mode: "combined",
+              group: group.id,
+            });
+            const response = await fetch(url, { credentials: "include" });
+            if (!response.ok) throw new Error(`Dörfer der Gruppe „${group.name}“ konnten nicht geladen werden.`);
+            const html = await response.text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            villageIdsByGroup.set(group.id, new Set(
+              [...doc.querySelectorAll("#combined_table .quickedit-vn[data-id]")]
+                .map(element => element.getAttribute("data-id"))
+            ));
+          }));
         }
 
         const groupIdsByVillage = new Map();
-        for (const group of namedGroups) {
+        for (const group of selectedGroups) {
           for (const villageId of villageIdsByGroup.get(group.id) || []) {
             if (!groupIdsByVillage.has(villageId)) groupIdsByVillage.set(villageId, new Set());
             groupIdsByVillage.get(villageId).add(group.id);
@@ -145,9 +148,10 @@ $(function () {
         }
 
         villageGroupsExpiresAt = Date.now() + 5 * 60 * 1000;
-        return { groups: namedGroups, groupIdsByVillage };
+        return { groups: selectedGroups, groupIdsByVillage };
       })().catch(error => {
         villageGroupsPromise = null;
+        villageGroupsCacheKey = "";
         throw error;
       });
     }
@@ -231,6 +235,10 @@ $(function () {
       }
       try {
           const config = JSON.parse(storageGet("config"));
+          if (!location.pathname.includes("/game.php") || !$("#incomings_table")[0]) {
+            add_log("Tick gestoppt: keine aktive Eintreffend-Übersicht.");
+            return;
+          }
           current = current > 1000 ? 1 : current + 1;
           add_log("tick #" + current);
           await readNextIncs();
@@ -619,6 +627,8 @@ $(function () {
   async function readNextIncs() {
     add_log("reading next incs...");
     const table = $("#incomings_table");
+    if (!table[0]) return;
+
     const rows = $("tr", table).slice(1);
     const headerRow = [...table[0].querySelectorAll("tr")].find(row =>
       [...row.querySelectorAll(":scope > th")].some(header => header.textContent.trim() === "Ankunft")
@@ -632,7 +642,7 @@ $(function () {
     let groupData = null;
     if (needsGroups) {
       try {
-        groupData = await loadVillageGroups();
+        groupData = await loadVillageGroups(config.filters.rules);
       } catch (error) {
         add_log("Group filters could not be evaluated: " + error.message);
       }
