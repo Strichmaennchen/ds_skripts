@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.4
+// @version      1.1.5
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -1324,9 +1324,9 @@ $(function () {
     const settingsObject = {
       running: settings.running === "true",
       debug: settings.debug === "true",
-      rereadMinutes: settings.rereadtime,
+      readNextMinutes: settings.rereadtime,
       fearSeconds: settings.frontbuffer,
-      retreatTarget: target,
+      targetCoords: target,
       filters: settings.filters,
       troopTemplate: {
         name: templateName,
