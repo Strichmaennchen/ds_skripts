@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.2.9
+// @version      1.3.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -308,7 +308,7 @@ $(function () {
             }
           }
           storageSet("planned_atts", JSON.stringify(plannedAttacks));
-          add_log_object("Geplante Rausstellaktionen aktualisiert", plannedAttacks);
+          add_log_object("Geplante Rausstellaktionen aktualisiert", formatPlannedAttacks(plannedAttacks));
           updateRausstellerHeader();
           lastTickError = "";
       } catch (e) {
@@ -655,6 +655,7 @@ $(function () {
     const needsGroups = config.filters.rules.some(rule => rule.field === "group");
     let groupData = null;
     const incomingAttacks = [];
+    const targetCoordsSeen = [];
     if (needsGroups) {
       try {
         groupData = await loadVillageGroups(config.filters.rules);
@@ -698,14 +699,16 @@ $(function () {
         continue;
       }
 
+      const targetCoordsText = `${targetCoords.x}|${targetCoords.y}`;
+      if (!targetCoordsSeen.includes(targetCoordsText)) targetCoordsSeen.push(targetCoordsText);
+
       incomingAttacks.push({
         row: current,
         attackId: getIncID(row),
         villageId,
         villageCoords: `${villageCoords.x}|${villageCoords.y}`,
         secondsUntilArrival: Math.max(0, Math.ceil(timeLeft)),
-        readNextWindowSeconds: config.rereadtime * 60,
-        targetCoords: `${targetCoords.x}|${targetCoords.y}`,
+        arrivalAt: formatServerDateTime(timestamp),
       });
 
       const firstCell = $("td", row).first();
@@ -730,9 +733,8 @@ $(function () {
       storageSet("incs", JSON.stringify(incs));
     }
     add_log_object("Eingehende Angriffe ausgewertet", incomingAttacks);
-    const targetCoords = [...new Set(incomingAttacks.map(attack => attack.targetCoords))];
-    if (targetCoords.length) {
-      add_log_object("Rausstellziel bestimmt", targetCoords);
+    if (targetCoordsSeen.length) {
+      add_log_object("Rausstellziel bestimmt", targetCoordsSeen.length === 1 ? targetCoordsSeen[0] : targetCoordsSeen);
     }
   }
   function parseIncomingArrivalAt(arrivalText, serverDate, serverTime, serverNow) {
@@ -769,7 +771,7 @@ $(function () {
       }
     }
     storageSet("incs", JSON.stringify(incs));
-    add_log_object("Veraltete eingehende Angriffe entfernt", { removed: counter });
+    add_log_object("Veraltete eingehende Angriffe entfernt", String(counter));
     counter = 0;
 
     const plannedAttacks = JSON.parse(storageGet("planned_atts"));
@@ -787,13 +789,49 @@ $(function () {
       }
     }
     storageSet("planned_atts", JSON.stringify(plannedAttacks));
-    add_log_object("Veraltete geplante Rausstellaktionen entfernt", { removed: counter });
+    add_log_object("Veraltete geplante Rausstellaktionen entfernt", String(counter));
   }
   function formatServerTime(timestamp) {
     if (!Number.isFinite(Number(timestamp))) return "unbekannte Zeit";
     const date = new Date(Number(timestamp));
     const pad = value => String(value).padStart(2, "0");
     return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+  }
+  function formatServerDateTime(timestamp) {
+    if (!Number.isFinite(Number(timestamp))) return "unbekannte Zeit";
+    const date = new Date(Number(timestamp));
+    const pad = value => String(value).padStart(2, "0");
+    return `${pad(date.getUTCDate())}.${pad(date.getUTCMonth() + 1)}.${date.getUTCFullYear()} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+  }
+  function formatAttackStatus(flag) {
+    const statusNames = {
+      false: "Noch nicht rausgestellt",
+      preparing: "Rausstellung wird vorbereitet",
+      sending: "Wird rausgestellt",
+      submitted: "Rausgestellt, Abbruch läuft",
+      true: "Rausgestellt und abgebrochen",
+      blocked: "Rausstellung blockiert",
+    };
+    return statusNames[String(flag)] || `Unbekannter Status: ${String(flag)}`;
+  }
+  function formatPlannedAttacks(plannedAttacks) {
+    const output = [];
+    for (const [villageId, attacks] of Object.entries(plannedAttacks || {})) {
+      for (const attack of attacks) {
+        output.push({
+          villageId,
+          targetCoords: attack.koords ? `${attack.koords.x}|${attack.koords.y}` : "Nicht verfügbar",
+          arrivalAt: Number.isFinite(Number(attack.start)) ? formatServerDateTime(attack.start) : "unbekannte Zeit",
+          launchAt: Number.isFinite(Number(attack.launchAt ?? attack.start)) ? formatServerDateTime(attack.launchAt ?? attack.start) : "unbekannte Zeit",
+          cancelAt: Number.isFinite(Number(attack.cancelAt)) ? formatServerDateTime(attack.cancelAt) : "unbekannte Zeit",
+          returnAt: Number.isFinite(Number(attack.returnAt)) ? formatServerDateTime(attack.returnAt) : "unbekannte Zeit",
+          attackIds: attack.inc_id || [],
+          status: formatAttackStatus(attack.flag),
+          runId: attack.runId || null,
+        });
+      }
+    }
+    return output;
   }
   function updateRausstellerTooltips() {
     const config = JSON.parse(storageGet("config") || '{}');
@@ -879,7 +917,6 @@ $(function () {
     return null;
   }
   function planAtts() {
-    add_log("Rausstellaktionen werden geplant");
     const incs = JSON.parse(storageGet("incs"));
     const config = JSON.parse(storageGet("config"));
     const plannedAttacks = JSON.parse(storageGet("planned_atts"));
@@ -952,7 +989,6 @@ $(function () {
       plannedAttacks[villageId] = batches;
     }
     storageSet("planned_atts", JSON.stringify(plannedAttacks));
-    add_log("Rausstellaktionen wurden geplant");
   }
   function nearestTarget(koords) {
     const targetList = JSON.parse(storageGet("target_list"));
