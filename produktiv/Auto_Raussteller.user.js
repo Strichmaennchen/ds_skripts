@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.2
+// @version      1.3.3
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -580,6 +580,13 @@ $(function () {
         const attack = getPlannedAttack(runId);
         const config = JSON.parse(storageGet("config"));
         const cancelAt = attack ? getAttackSchedule(attack, config).cancelAt : originalCancelAt;
+        const cancelMessage = `Fenster nicht schließen! Dieser Angriff wird durch Auto_Raussteller um ${formatServerDateTime(cancelAt)} abgebrochen.`;
+        $(".raussteller-cancel-warning").remove();
+        table.prepend(
+          $("<div>")
+            .attr("class", "error_box raussteller-cancel-warning")
+            .text(cancelMessage)
+        );
         const delay = cancelAt - getServerNow();
         if (delay > 0) {
           setTimeout(waitToCancel, Math.min(delay, 250));
@@ -597,13 +604,14 @@ $(function () {
     } else {
       return;
     }
-    table.prepend(
-      $("<div>")
-        .attr("class", "error_box")
-        .text(
-          "Fenster nicht Schließen! Dieser Befehl wird durch das Rausstellscript in kurzer Zeit abgebrochen."
-        )
-    );
+    const fallbackCancelAt = Number.parseInt(($("#command_comment").text().match(/TS:(\d+)/)?.[1] || "0"), 10);
+    if (fallbackCancelAt > 0) {
+      table.prepend(
+        $("<div>")
+          .attr("class", "error_box raussteller-cancel-warning")
+          .text(`Fenster nicht schließen! Dieser Angriff wird durch Auto_Raussteller um ${formatServerDateTime(fallbackCancelAt)} abgebrochen.`)
+      );
+    }
   }
   function matchesFilters(attackName, villageId, filterSettings, groupData) {
     const supportedOperators = { text: ["contains", "not_contains"], group: ["in", "not_in"] };
