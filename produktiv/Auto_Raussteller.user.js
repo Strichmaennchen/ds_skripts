@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.2.6
+// @version      1.2.8
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -309,6 +309,7 @@ $(function () {
           }
           storageSet("planned_atts", JSON.stringify(plannedAttacks));
           add_log_object("Geplante Rausstellaktionen aktualisiert", plannedAttacks);
+          updateRausstellerHeader();
           lastTickError = "";
       } catch (e) {
         add_log("Fehler im Tick: " + e.message);
@@ -321,18 +322,16 @@ $(function () {
 
       setTimeout(function () {
         tick();
-      }, percentage_randomInterval(5000, 10));
+      }, percentage_randomInterval(30000, 10));
     })();
-    if ($("th", table).eq(0).text().indexOf("zuletzt aktualisiert") == -1) {
-      //TODO ergibt derzeit noch keinen sinn..
-      $("th", table)
-        .eq(0)
-        .text(
-          $("th", table).eq(0).text() +
-            " zuletzt aktualisiert: " +
-            $("#serverTime").text()
-        );
-    }
+    updateRausstellerHeader();
+  }
+  function updateRausstellerHeader() {
+    const tableHeader = $("#incomings_table th").eq(0);
+    if (!tableHeader.length) return;
+    const baseText = tableHeader.text().replace(/ zuletzt aktualisiert:.*$/i, "").trim();
+    const serverTime = getServerDateTimeText().time || $("#serverTime").text().trim();
+    tableHeader.text(baseText + (serverTime ? ` zuletzt aktualisiert: ${serverTime}` : ""));
   }
   function onPlaceSend() {
     //TODO unterscheidung alle, keine, einige truppen
@@ -827,6 +826,8 @@ $(function () {
           icon.attr("title", `Wurde rausgestellt und abgebrochen — Abbruch um ${formatServerTime(canceledAt)}`);
         } else if (["sending", "submitted"].includes(attack.flag)) {
           icon.attr("title", `Wurde rausgestellt, Abbruch um ${formatServerTime(schedule.cancelAt)}`);
+        } else if (attack.flag === "preparing") {
+          icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         } else {
           icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         }
@@ -852,6 +853,7 @@ $(function () {
       if (attack) {
         Object.assign(attack, updates);
         storageSet("planned_atts", JSON.stringify(plannedAttacks));
+        updateRausstellerTooltips();
         return;
       }
     }
