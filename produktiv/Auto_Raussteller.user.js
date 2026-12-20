@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.9
+// @version      1.2.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -788,12 +788,9 @@ $(function () {
   }
   function formatServerTime(timestamp) {
     if (!Number.isFinite(Number(timestamp))) return "unbekannte Zeit";
-    return new Date(Number(timestamp)).toLocaleTimeString("de-DE", {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
+    const date = new Date(Number(timestamp));
+    const pad = value => String(value).padStart(2, "0");
+    return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
   }
   function updateRausstellerTooltips() {
     const config = JSON.parse(storageGet("config") || '{}');
