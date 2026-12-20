@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.0
+// @version      1.1.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -1265,6 +1265,13 @@ $(function () {
         toggleRunning();
       })
       .appendTo(actions);
+    $("<button>").addClass("btn")
+      .text("Restart")
+      .attr("title", "Aktuelle Einstellungen übernehmen und Skript neu starten")
+      .click(function () {
+        restartScript();
+      })
+      .appendTo(actions);
     chooseTemplate.appendTo(actions);
     $("<button>").addClass("btn")
       .css({ "margin-left": "auto" })
@@ -1274,11 +1281,50 @@ $(function () {
       })
       .appendTo(actions);
   }
+  function normalizeAndStoreSettings() {
+    const currentConfig = { ...DEFAULT_CONFIG, ...JSON.parse(storageGet("config") || "{}") };
+    currentConfig.filters = currentConfig.filters && Array.isArray(currentConfig.filters.rules)
+      ? {
+          logic: currentConfig.filters.logic === "or" ? "or" : "and",
+          rules: currentConfig.filters.rules,
+        }
+      : { logic: "and", rules: [] };
+    storageSet("config", JSON.stringify(currentConfig));
+    return currentConfig;
+  }
+  function applyCurrentRuntimeSettings(clearIncomingCache) {
+    normalizeAndStoreSettings();
+
+    const targetList = JSON.parse(storageGet("target_list") || '{"0":{"x":500,"y":500}}');
+    const target = targetList["0"];
+    if (target && Number.isFinite(Number(target.x)) && Number.isFinite(Number(target.y))) {
+      targetList["0"] = { x: Number(target.x), y: Number(target.y) };
+      storageSet("target_list", JSON.stringify(targetList));
+
+      const plannedAttacks = JSON.parse(storageGet("planned_atts") || "{}");
+      for (const attacks of Object.values(plannedAttacks)) {
+        for (const attack of attacks) {
+          if (!["submitted", "true", "preparing", "sending"].includes(attack.flag)) {
+            attack.koords = { x: Number(target.x), y: Number(target.y), distance: 0 };
+          }
+        }
+      }
+      storageSet("planned_atts", JSON.stringify(plannedAttacks));
+    }
+
+    if (clearIncomingCache) storageSet("incs", "{}");
+    add_log("Current settings applied: " + JSON.stringify(normalizeAndStoreSettings()));
+  }
   function toggleRunning() {
-    var config = JSON.parse(storageGet("config"));
-    config.running = "" + (config.running === "false");
-    add_log("running set to " + config.running);
+    const config = normalizeAndStoreSettings();
+    config.running = config.running === "true" ? "false" : "true";
     storageSet("config", JSON.stringify(config));
+    applyCurrentRuntimeSettings(true);
+    add_log("running set to " + config.running);
+    location.reload();
+  }
+  function restartScript() {
+    applyCurrentRuntimeSettings(true);
     location.reload();
   }
   function getSymbolStatus() {
