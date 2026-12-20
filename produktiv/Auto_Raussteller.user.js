@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.0
+// @version      1.3.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -69,7 +69,7 @@ $(function () {
   storageSet("timestamp", storageGet("timestamp", JSON.stringify({ 0: 0 })));
   storageSet("incs", storageGet("incs", "{}"));
   storageSet("planned_atts", storageGet("planned_atts", JSON.stringify({
-    0: [{ koords: { x: 0, y: 0 }, start: 0, end: 0, inc_id: [0], flag: "false" }],
+    0: [{ koords: { x: 0, y: 0 }, start: 0, end: 0, inc_id: [0], flag: "unhandled" }],
   })));
   storageSet("template", storageGet("template", ""));
 
@@ -177,7 +177,7 @@ $(function () {
     } else if (
       screen == "place" &&
       runId !== "0" &&
-      !["submitted", "true"].includes(getPlannedAttackStatus(runId))
+      !["sended", "canceled"].includes(getPlannedAttackStatus(runId))
     ) {
       onPlaceSend();
     } else if (
@@ -249,16 +249,16 @@ $(function () {
           for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
             for (let i = 0; i < attacks.length; i++) {
               const plannedAttack = attacks[i];
-              if (["preparing", "sending"].includes(plannedAttack.flag) &&
+              if (["sending"].includes(plannedAttack.flag) &&
                   Date.now() - plannedAttack.statusAt > 120000) {
-                plannedAttack.flag = "false";
+                plannedAttack.flag = "unhandled";
                 delete plannedAttack.statusAt;
               }
               const schedule = getAttackSchedule(plannedAttack, config);
 
               if (
                 schedule.launchAt <= getServerNow() + prepareLeadMs &&
-                !["true", "preparing", "sending", "submitted"].includes(plannedAttack.flag)
+                !["canceled", "sending", "sended", "blocked"].includes(plannedAttack.flag)
               ) {
                 add_log("Rausstellbefehl wird vorbereitet");
                 const runId = plannedAttack.runId ||
@@ -299,7 +299,7 @@ $(function () {
                   plannedAttack.flag = "blocked";
                   add_log("Popup blockiert: Platz-Seite wird erneut versucht");
                 } else {
-                  plannedAttack.flag = "preparing";
+                  plannedAttack.flag = "sending";
                   plannedAttack.statusAt = Date.now();
                   plannedAttack.cancelAt = schedule.cancelAt;
                   plannedAttack.returnAt = schedule.returnAt;
@@ -369,7 +369,7 @@ $(function () {
       const previous = villageAttacks[index - 1];
       if (previous && sessionStorage.getItem(refreshKey) !== "true") {
         const delay = getAttackSchedule(previous, config).returnAt - getServerNow();
-        if (previous.flag !== "true" || delay > 0) {
+        if (previous.flag !== "canceled" || delay > 0) {
           setTimeout(prepareAttack, delay > 0 ? Math.min(delay, 250) : 250);
           return;
         }
@@ -512,18 +512,18 @@ $(function () {
         //Zeit ist ready
         $("#raussteller_timer").text("Angriff wird jetzt abgeschickt!");
         var btn = $("#troop_confirm_submit");
-        const markAsSubmitted = () => updatePlannedAttack(runId, {
-          flag: "submitted",
+        const markAsSended = () => updatePlannedAttack(runId, {
+          flag: "sended",
           statusAt: Date.now(),
         });
         if (btn.length > 0) {
-            markAsSubmitted();
+            markAsSended();
             btn.click();
         } else {
             add_log("Absende-Knopf nicht gefunden");
             setTimeout(function() {
               if (runId !== "1" && !getPlannedAttack(runId)) return;
-              markAsSubmitted();
+              markAsSended();
               $("#troop_confirm_submit").click();
             }, 500);
         }
@@ -570,7 +570,7 @@ $(function () {
         return;
       }
       updatePlannedAttack(runId, {
-        flag: "submitted",
+        flag: "sended",
         sentAt,
         confirmedAt: Date.now(),
         statusAt: Date.now(),
@@ -586,7 +586,7 @@ $(function () {
           return;
         }
         const canceledAt = getServerNow();
-        updatePlannedAttack(runId, { flag: "true", canceledAt });
+        updatePlannedAttack(runId, { flag: "canceled", canceledAt });
         $("th a", table).first().click();
         $(".rename-icon").click();
         $('[type="text"]', $("#quickedit-rename")).val("Raus_Canceled_" + canceledAt);
@@ -805,11 +805,10 @@ $(function () {
   }
   function formatAttackStatus(flag) {
     const statusNames = {
-      false: "Noch nicht rausgestellt",
-      preparing: "Rausstellung wird vorbereitet",
+      unhandled: "Noch nicht rausgestellt",
       sending: "Wird rausgestellt",
-      submitted: "Rausgestellt, Abbruch läuft",
-      true: "Rausgestellt und abgebrochen",
+      sended: "Rausgestellt, Abbruch läuft",
+      canceled: "Rausgestellt und abgebrochen",
       blocked: "Rausstellung blockiert",
     };
     return statusNames[String(flag)] || `Unbekannter Status: ${String(flag)}`;
@@ -857,14 +856,14 @@ $(function () {
         icon.attr("title", "Wird um unbekannte Zeit rausgestellt");
       } else {
         const schedule = getAttackSchedule(attack, config);
-        if (attack.flag === "true") {
+        if (attack.flag === "canceled") {
           const canceledAt = Number.isFinite(Number(attack.canceledAt))
             ? Number(attack.canceledAt)
             : schedule.cancelAt;
           icon.attr("title", `Wurde rausgestellt und abgebrochen — Abbruch um ${formatServerTime(canceledAt)}`);
-        } else if (["sending", "submitted"].includes(attack.flag)) {
+        } else if (["sending", "sended"].includes(attack.flag)) {
           icon.attr("title", `Wurde rausgestellt, Abbruch um ${formatServerTime(schedule.cancelAt)}`);
-        } else if (attack.flag === "preparing") {
+        } else if (attack.flag === "sending") {
           icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         } else {
           icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
@@ -930,7 +929,7 @@ $(function () {
       if (villageAttacks.some(attack => (attack.inc_id || []).map(String).includes(incId))) continue;
 
       const coveringAttack = villageAttacks.find(attack => {
-        if (attack.flag !== "true") return false;
+        if (attack.flag !== "canceled") return false;
         const schedule = getAttackSchedule(attack, config);
         return schedule.launchAt <= Number(inc.timestamp) &&
           Number(inc.timestamp) < schedule.returnAt;
@@ -946,7 +945,7 @@ $(function () {
         end: Number(inc.timestamp),
         launchAt: Number(inc.timestamp) - puffer,
         inc_id: [incId],
-        flag: "false",
+        flag: "unhandled",
       });
     }
 
@@ -964,12 +963,12 @@ $(function () {
         const previousSchedule = getAttackSchedule(previous, config);
         const nextReturnDeadline = attack.start - puffer - safetyMargin;
         if (previousSchedule.returnAt <= nextReturnDeadline ||
-          ["true", "submitted"].includes(attack.flag)) {
+          ["canceled", "sended"].includes(attack.flag)) {
           batches.push(attack);
           continue;
         }
 
-        if (previous.flag === "true") {
+        if (previous.flag === "canceled") {
           if (attack.end < previousSchedule.returnAt) {
             previous.inc_id = [...new Set([...(previous.inc_id || []).map(String), ...(attack.inc_id || []).map(String)])];
           } else {
@@ -980,7 +979,7 @@ $(function () {
 
         previous.end = Math.max(previous.end, attack.end);
         previous.start = Math.min(previous.start, attack.start);
-        if (!["preparing", "sending", "submitted"].includes(previous.flag)) {
+        if (!["sending", "sended"].includes(previous.flag)) {
           previous.launchAt = previous.start - puffer;
         }
         previous.inc_id = [...new Set([...(previous.inc_id || []).map(String), ...(attack.inc_id || []).map(String)])];
@@ -1400,7 +1399,7 @@ $(function () {
       const plannedAttacks = JSON.parse(storageGet("planned_atts") || "{}");
       for (const attacks of Object.values(plannedAttacks)) {
         for (const attack of attacks) {
-          if (!["submitted", "true", "preparing", "sending"].includes(attack.flag)) {
+          if (!["sended", "canceled", "sending", "blocked"].includes(attack.flag)) {
             attack.koords = { x: Number(target.x), y: Number(target.y), distance: 0 };
           }
         }
