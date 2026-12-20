@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.5
+// @version      1.3.7
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -789,17 +789,18 @@ $(function () {
     for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
       plannedAttacks[villageId] = attacks.filter(attack => {
         const schedule = getAttackSchedule(attack, config);
-        const expirationAt = Number.isFinite(Number(attack.returnAt))
-          ? Number(attack.returnAt)
-          : schedule.returnAt;
+        const isFinished = ["sended", "canceled"].includes(attack.flag);
+        const expirationAt = isFinished
+          ? (Number.isFinite(Number(attack.returnAt)) ? Number(attack.returnAt) : schedule.returnAt)
+          : (Number.isFinite(Number(attack.end)) ? Number(attack.end) : Number(attack.start));
         if (expirationAt + 5000 < now) {
           counter++;
           add_log_object("Veraltete Rausstellaktion entfernt", {
             villageId,
             attackIds: attack.inc_id || [],
             status: formatAttackStatus(attack.flag),
-            returnAt: formatServerDateTime(expirationAt),
-            reason: "returnAt abgelaufen",
+            expiredAt: formatServerDateTime(expirationAt),
+            reason: isFinished ? "Rückkehrzeit abgelaufen" : "Angriff-Ankunft abgelaufen",
           });
           return false;
         }
@@ -947,6 +948,15 @@ $(function () {
     const plannedAttacks = JSON.parse(storageGet("planned_atts"));
     const puffer = Number(config.frontbuffer) * 1000;
     const safetyMargin = 5000;
+
+    const activeIncIds = new Set(Object.keys(incs));
+    for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
+      plannedAttacks[villageId] = attacks.filter(attack => {
+        if (["sending", "sended", "canceled", "blocked"].includes(attack.flag)) return true;
+        return (attack.inc_id || []).some(incId => activeIncIds.has(String(incId)));
+      });
+      if (plannedAttacks[villageId].length === 0) delete plannedAttacks[villageId];
+    }
 
     for (const [incId, inc] of Object.entries(incs)) {
       const villageId = String(inc.village_id);
