@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.2.8
+// @version      1.2.9
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -322,7 +322,7 @@ $(function () {
 
       setTimeout(function () {
         tick();
-      }, percentage_randomInterval(30000, 10));
+      }, randomInterval(25000, 35000));
     })();
     updateRausstellerHeader();
   }
