@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.2.0
+// @version      1.2.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -713,11 +713,11 @@ $(function () {
       if (firstCell.find(".raussteller-icon").length === 0) {
         const iconContainer = $(".icon-container", firstCell);
         const launchTime = timestamp - (config.frontbuffer * 1000);
-        const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird rausgestellt um ${formatServerTime(launchTime)}">🧤</span>`);
+        const rausstellerIcon = $(`<span class="raussteller-icon" style="font-size: 18px;" title="Wird noch rausgestellt — Rausstellung um ${formatServerTime(launchTime)}">🧤</span>`);
         UI.ToolTip(rausstellerIcon);
         iconContainer.children().first().after(rausstellerIcon);
       } else {
-        firstCell.find(".raussteller-icon").attr("title", `Wird rausgestellt um ${formatServerTime(timestamp - (config.frontbuffer * 1000))}`);
+        firstCell.find(".raussteller-icon").attr("title", `Wird noch rausgestellt — Rausstellung um ${formatServerTime(timestamp - (config.frontbuffer * 1000))}`);
         UI.ToolTip(firstCell.find(".raussteller-icon"));
       }
 
@@ -803,22 +803,31 @@ $(function () {
       const incId = getIncID(row);
       if (!incId) return;
 
-      let launchAt = null;
+      let attack = null;
       for (const attacks of Object.values(plannedAttacks)) {
-        const attack = attacks.find(item => (item.inc_id || []).map(String).includes(String(incId)));
-        if (attack) {
-          launchAt = getAttackSchedule(attack, config).launchAt;
-          break;
-        }
+        attack = attacks.find(item => (item.inc_id || []).map(String).includes(String(incId))) || null;
+        if (attack) break;
       }
 
       const icon = $("td", row).first().find(".raussteller-icon");
-      if (icon.length) {
-        icon.attr("title", launchAt != null
-          ? `Wird rausgestellt um ${formatServerTime(launchAt)}`
-          : "Rausstellzeit wird berechnet");
-        UI.ToolTip(icon);
+      if (!icon.length) return;
+
+      if (!attack) {
+        icon.attr("title", "Wird noch rausgestellt");
+      } else {
+        const schedule = getAttackSchedule(attack, config);
+        if (attack.flag === "true") {
+          const canceledAt = Number.isFinite(Number(attack.canceledAt))
+            ? Number(attack.canceledAt)
+            : schedule.cancelAt;
+          icon.attr("title", `Wurde rausgestellt und abgebrochen — Abbruch um ${formatServerTime(canceledAt)}`);
+        } else if (["sending", "submitted"].includes(attack.flag)) {
+          icon.attr("title", `Wurde rausgestellt, wartet auf Abbruch — Abbruch um ${formatServerTime(schedule.cancelAt)}`);
+        } else {
+          icon.attr("title", `Wird noch rausgestellt — Rausstellung um ${formatServerTime(schedule.launchAt)}`);
+        }
       }
+      UI.ToolTip(icon);
     });
   }
   function getAttackSchedule(attack, config) {
