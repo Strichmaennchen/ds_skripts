@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.5
+// @version      1.1.6
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -1346,7 +1346,11 @@ $(function () {
     location.reload();
   }
   function restartScript() {
+    const config = normalizeAndStoreSettings();
+    config.running = "true";
+    storageSet("config", JSON.stringify(config));
     applyCurrentRuntimeSettings(true);
+    add_log("Aktivierungszustand gesetzt: Aktiv (Restart)");
     location.reload();
   }
   function getSymbolStatus() {
