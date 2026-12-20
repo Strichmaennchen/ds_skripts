@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.2.2
+// @version      1.2.3
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -822,7 +822,7 @@ $(function () {
             : schedule.cancelAt;
           icon.attr("title", `Wurde rausgestellt und abgebrochen — Abbruch um ${formatServerTime(canceledAt)}`);
         } else if (["sending", "submitted"].includes(attack.flag)) {
-          icon.attr("title", `Wurde rausgestellt, wartet auf Abbruch — Abbruch um ${formatServerTime(schedule.cancelAt)}`);
+          icon.attr("title", `Wurde rausgestellt, Abbruch um ${formatServerTime(schedule.cancelAt)}`);
         } else {
           icon.attr("title", `Wird um ${formatServerTime(schedule.launchAt)} rausgestellt`);
         }
