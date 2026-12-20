@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.1.2
+// @version      1.1.4
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -16,7 +16,6 @@ $(function () {
     filters: { logic: "and", rules: [] },
     rereadtime: 10,
     frontbuffer: 2,
-    backbuffer: 2,
   };
   const storage = localStorage;
   const storagePrefix = "raussteller_v0.3.1+_";
@@ -84,8 +83,9 @@ $(function () {
           : [],
       };
   delete config.filter_text;
-      delete config.criticaltime;
+  delete config.criticaltime;
   delete config.units;
+  delete config.backbuffer;
   storageSet("config", JSON.stringify(config));
 
   async function loadGroupCatalog() {
@@ -158,7 +158,7 @@ $(function () {
     return villageGroupsPromise;
   }
 
-  add_log("init_UI");
+  add_log("Oberfläche wird initialisiert");
   var autoRun = JSON.parse(storageGet("config")).running === "true";
   init_UI();
   if (autoRun) {
@@ -230,7 +230,7 @@ $(function () {
 
     (async function tick() {
       if (!autoRun) {
-        add_log("'Raussteller' not running..");
+        add_log("Raussteller ist gestoppt");
         return;
       }
       try {
@@ -240,12 +240,12 @@ $(function () {
             return;
           }
           current = current > 1000 ? 1 : current + 1;
-          add_log("tick #" + current);
+          add_log("Tick #" + current);
           await readNextIncs();
           deleteOldIncs();
           planAtts();
           const plannedAttacks = JSON.parse(storageGet("planned_atts"));
-          add_log("handling planned atts...");
+          add_log("Geplante Rausstellaktionen werden geprüft");
           for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
             for (let i = 0; i < attacks.length; i++) {
               const plannedAttack = attacks[i];
@@ -269,7 +269,7 @@ $(function () {
                 schedule.launchAt <= getServerNow() + prepareLeadMs &&
                 !["true", "preparing", "sending", "submitted"].includes(plannedAttack.flag)
               ) {
-                add_log("prepare new att...");
+                add_log("Rausstellbefehl wird vorbereitet");
                 const runId = plannedAttack.runId ||
                   `${villageId}_${plannedAttack.start}_${plannedAttack.inc_id?.[0] || i}`;
                 plannedAttack.runId = runId;
@@ -306,7 +306,7 @@ $(function () {
                     window.alert("Popup blocked! Could not open tab. Please allow popups for this website.");
                   }
                   plannedAttack.flag = "blocked";
-                  add_log("Popup blocked; will retry opening the attack.");
+                  add_log("Popup blockiert: Platz-Seite wird erneut versucht");
                 } else {
                   plannedAttack.flag = "preparing";
                   plannedAttack.statusAt = Date.now();
@@ -316,11 +316,11 @@ $(function () {
               }
             }
           }
-          add_log("pa " + JSON.stringify(plannedAttacks));
+          add_log("Geplante Rausstellaktionen aktualisiert: " + Object.keys(plannedAttacks).length);
           storageSet("planned_atts", JSON.stringify(plannedAttacks));
           lastTickError = "";
       } catch (e) {
-        add_log("Error in tick: " + e.message);
+        add_log("Fehler im Tick: " + e.message);
         console.error("DS_Raussteller tick error:", e);
         if (e.message !== lastTickError) {
           UI.ErrorMessage("Raussteller: " + e.message);
@@ -345,21 +345,21 @@ $(function () {
   }
   function onPlaceSend() {
     //TODO unterscheidung alle, keine, einige truppen
-    add_log("trying to evacuate all units..");
+    add_log("Alle Truppen für die Rausstellung werden vorbereitet");
     // Mark this specific window/tab as being used for an automated evacuation
     // We use a query parameter in the URL which is preserved on form submission to the next page
     const currentUrl = new URL(window.location.href);
         const runId = currentUrl.searchParams.get("raus");
         if (!runId) {
          // Should normally be there from the window.open call, but just in case
-         add_log("onPlaceSend ignored: 'raus' parameter missing.");
+         add_log("Rausstellung ignoriert: Run-ID fehlt");
          return;
     }
     const villageId = getPageAttribute("village");
     const timestamps = JSON.parse(storageGet("timestamp"));
     const timestamp = timestamps[runId] || timestamps[villageId];
     if (!timestamp || timestamp.start == null) {
-      add_log("onPlaceSend ignored: no scheduled send time is available.");
+      add_log("Rausstellung ignoriert: Keine Abschickzeit vorhanden");
       return;
     }
 
@@ -371,7 +371,7 @@ $(function () {
       const villageAttacks = plannedAttacks[villageId] || [];
       const index = villageAttacks.findIndex(attack => attack.runId === runId);
       if (index < 0) {
-        add_log("onPlaceSend ignored: planned attack no longer exists.");
+        add_log("Rausstellung ignoriert: Geplante Aktion nicht mehr vorhanden");
         return;
       }
       const previous = villageAttacks[index - 1];
@@ -413,7 +413,7 @@ $(function () {
         if (attackButton.length) {
           attackButton.click();
         } else {
-          add_log("#target_attack not found; retrying once.");
+          add_log("Angriffs-Knopf nicht gefunden: Ein erneuter Versuch folgt");
           setTimeout(() => {
             if (getPlannedAttack(runId)) $("#target_attack").click();
           }, 1000);
@@ -423,7 +423,7 @@ $(function () {
     prepareAttack();
   }
   function onPlaceCancel() {
-    add_log("find outgoing attacks to cancel...");
+    add_log("Ausgehende Befehle werden auf Abbruch geprüft");
     var div = $("#commands_outgoings");
     if (div.length > 0) {
       var rows = $("tr.command-row", div).slice(0);
@@ -448,7 +448,7 @@ $(function () {
         }
       }
     }
-    add_log("no att to cancel found...");
+    add_log("Kein abbrechbarer Rausstellbefehl gefunden");
   }
   function onConfirm() {
     const villageId = getPageAttribute("village");
@@ -457,7 +457,7 @@ $(function () {
     const legacySessionKey = "ds_raussteller_active_" + villageId;
     const isLegacyRun = runId === "1" && sessionStorage.getItem(legacySessionKey) === "true";
     if (sessionStorage.getItem(runSessionKey) !== "true" && !isLegacyRun) {
-         add_log("onConfirm ignored: Not a script-initiated session.");
+         add_log("Abschicken ignoriert: Keine Skript-Session vorhanden");
          return;
     }
     // IMMEDIATE CLEANUP so subsequent manual actions in this tab don't trigger it
@@ -468,7 +468,7 @@ $(function () {
     const timestamps = JSON.parse(storageGet("timestamp"));
     const timestamp = timestamps[runId] || timestamps[villageId];
     if (!timestamp || timestamp.start == null || timestamp.cancel == null) {
-      add_log("onConfirm ignored: no scheduled timestamp is available.");
+      add_log("Abschicken ignoriert: Keine geplanten Zeitwerte vorhanden");
       //abbruch
       return;
     }
@@ -524,7 +524,7 @@ $(function () {
             markAsSubmitted();
             btn.click();
         } else {
-            add_log("#troop_confirm_submit not found!");
+            add_log("Absende-Knopf nicht gefunden");
             setTimeout(function() {
               if (runId !== "1" && !getPlannedAttack(runId)) return;
               markAsSubmitted();
@@ -644,7 +644,7 @@ $(function () {
   }
 
   async function readNextIncs() {
-    add_log("reading next incs...");
+    add_log("Eingehende Angriffe werden ausgewertet");
     const table = $("#incomings_table");
     if (!table[0]) return;
 
@@ -663,7 +663,7 @@ $(function () {
       try {
         groupData = await loadVillageGroups(config.filters.rules);
       } catch (error) {
-        add_log("Group filters could not be evaluated: " + error.message);
+        add_log("Gruppenfilter konnten nicht ausgewertet werden: " + error.message);
       }
     }
 
@@ -674,7 +674,7 @@ $(function () {
       const attackName = getAttackName(row);
       const villageId = getVillageID(row);
       if (!matchesFilters(attackName, villageId, config.filters, groupData)) {
-        add_log(`Skipping incoming because it does not match configured filters: ${attackName}`);
+        add_log(`Eingehender Angriff passt nicht zu den Filtern: ${attackName}`);
         continue;
       }
 
@@ -684,7 +684,7 @@ $(function () {
       );
       if (timestamp === null) throw new Error("Ankunftszeit konnte nicht gelesen werden.");
       const timeLeft = (timestamp - getServerNow()) / 1000;
-      add_log(`row: ${current}, timeleft: ${timeLeft}, config: ${config.rereadtime * 60}`);
+      add_log(`Angriff ausgewertet: Zeile ${current}, noch ${Math.max(0, Math.ceil(timeLeft))} Sekunden, Betrachtungsfenster ${config.rereadtime * 60} Sekunden`);
       if (timeLeft > config.rereadtime * 60) {
         continue;
       }
@@ -692,13 +692,13 @@ $(function () {
 
       const villageCoords = getVillageKoords(row);
       if (!villageCoords) {
-        add_log("Skipping incoming with unparseable village coordinates.");
+        add_log("Eingehender Angriff ignoriert: Dorfkoordinaten konnten nicht gelesen werden");
         continue;
       }
 
       const targetCoords = nearestTarget(villageCoords);
       if (!targetCoords) {
-        add_log("Skipping incoming because no valid Rausstell target is configured.");
+        add_log("Eingehender Angriff ignoriert: Kein gültiges Rausstellziel konfiguriert");
         continue;
       }
 
@@ -710,8 +710,8 @@ $(function () {
         iconContainer.children().first().after(rausstellerIcon);
       }
 
-      add_log("inc found; id: " + villageId + ", koords: " + JSON.stringify(villageCoords));
-      add_log("found nearest target: " + JSON.stringify(targetCoords));
+      add_log("Eingehender Angriff erkannt: Dorf " + villageId + ", Koordinaten " + villageCoords.x + "|" + villageCoords.y);
+      add_log("Rausstellziel bestimmt: " + targetCoords.x + "|" + targetCoords.y);
       const incs = JSON.parse(storageGet("incs"));
       incs[getIncID(row)] = {
         village_id: villageId,
@@ -746,7 +746,7 @@ $(function () {
     //löscht Incs, die beriets abgelaufen sind.
     const now = getServerNow();
     const incs = JSON.parse(storageGet("incs"));
-    add_log("deleting old incs... " + JSON.stringify(incs));
+    add_log("Veraltete eingehende Angriffe werden bereinigt");
     var counter = 0;
     for (const [incId, inc] of Object.entries(incs)) {
       if (inc.timestamp < now) {
@@ -755,9 +755,9 @@ $(function () {
       }
     }
     storageSet("incs", JSON.stringify(incs));
-    add_log("deleted " + counter + " inc(s)! " + JSON.stringify(incs));
+    add_log("Veraltete eingehende Angriffe entfernt: " + counter);
     counter = 0;
-    add_log("deleting old planned_atts...");
+    add_log("Veraltete geplante Rausstellaktionen werden bereinigt");
     const plannedAttacks = JSON.parse(storageGet("planned_atts"));
     const config = JSON.parse(storageGet("config"));
     for (const [villageId, attacks] of Object.entries(plannedAttacks)) {
@@ -773,7 +773,7 @@ $(function () {
       }
     }
     storageSet("planned_atts", JSON.stringify(plannedAttacks));
-    add_log("deleted " + counter + " atts... ");
+    add_log("Veraltete geplante Rausstellaktionen entfernt: " + counter);
   }
   function getAttackSchedule(attack, config) {
     const puffer = Number(config.frontbuffer) * 1000;
@@ -818,7 +818,7 @@ $(function () {
     return null;
   }
   function planAtts() {
-    add_log("planning atts...");
+    add_log("Rausstellaktionen werden geplant");
     const incs = JSON.parse(storageGet("incs"));
     const config = JSON.parse(storageGet("config"));
     const plannedAttacks = JSON.parse(storageGet("planned_atts"));
@@ -891,7 +891,7 @@ $(function () {
       plannedAttacks[villageId] = batches;
     }
     storageSet("planned_atts", JSON.stringify(plannedAttacks));
-    add_log("finished planning atts.");
+    add_log("Rausstellaktionen wurden geplant");
   }
   function nearestTarget(koords) {
     const targetList = JSON.parse(storageGet("target_list"));
@@ -935,7 +935,7 @@ $(function () {
     var cell = $("td", row).eq(1);
     var link = $("a", cell).attr("href");
     var id = parseInt(link.substring(link.indexOf("village=") + 8));
-    add_log("getVillageID: " + id);
+    add_log("Dorf-ID aus Zielspalte gelesen: " + id);
     return id;
   }
   function getVillageKoords(row) {
@@ -949,7 +949,7 @@ $(function () {
     // Fallback to old method if no match found (less robust)
     var tab = text.match(/\w+/g);
     if (!tab || tab.length < 3) {
-        add_log("Could not parse village coords from: " + text);
+        add_log("Dorfkoordinaten konnten nicht gelesen werden: " + text);
         return null;
     }
     var koords = {
@@ -959,11 +959,11 @@ $(function () {
     return Number.isFinite(koords.x) && Number.isFinite(koords.y) ? koords : null;
   }
   function getIncID(row) {
-    add_log("getting inc id...");
+    add_log("Angriffs-ID wird gelesen");
     var cell = $("td", row).eq(0);
     var link = $("a", cell).first().attr("href");
     var id = parseInt(link.substring(link.indexOf("id=") + 3));
-    add_log("got inc id: " + id);
+    add_log("Angriffs-ID gelesen: " + id);
     return id;
   }
   function init_UI() {
@@ -1092,7 +1092,6 @@ $(function () {
         if (parseInt($(this).val()) > 0) {
           var config = JSON.parse(storageGet("config"));
           config.frontbuffer = parseInt($(this).val());
-          config.backbuffer = parseInt($(this).val());
           storageSet("config", JSON.stringify(config));
         }
       });
@@ -1103,7 +1102,6 @@ $(function () {
         var config = JSON.parse(storageGet("config"));
         config.debug = $("option:selected", $(this)).val();
         storageSet("config", JSON.stringify(config));
-        console.log(storageGet("config"));
       });
     const storedTarget = JSON.parse(storageGet("target_list"))["0"];
     const inputTarget = $("<input>").attr("type", "text").addClass("input")
@@ -1289,6 +1287,7 @@ $(function () {
           rules: currentConfig.filters.rules,
         }
       : { logic: "and", rules: [] };
+    delete currentConfig.backbuffer;
     storageSet("config", JSON.stringify(currentConfig));
     return currentConfig;
   }
@@ -1313,14 +1312,37 @@ $(function () {
     }
 
     if (clearIncomingCache) storageSet("incs", "{}");
-    add_log("Current settings applied: " + JSON.stringify(normalizeAndStoreSettings()));
+
+    const settings = normalizeAndStoreSettings();
+    const template = storageGet("template", "");
+    const templateName = template && template.includes("#")
+      ? template.slice(0, template.lastIndexOf("#"))
+      : "Keine Vorlage ausgewählt";
+    const templateId = template && template.includes("#")
+      ? template.slice(template.lastIndexOf("#") + 1)
+      : null;
+    const settingsObject = {
+      running: settings.running === "true",
+      debug: settings.debug === "true",
+      rereadMinutes: settings.rereadtime,
+      fearSeconds: settings.frontbuffer,
+      retreatTarget: target,
+      filters: settings.filters,
+      troopTemplate: {
+        name: templateName,
+        id: templateId,
+      },
+    };
+    if (settingsObject.debug) {
+      console.log("[Auto: Raussteller] Current settings applied", settingsObject);
+    }
   }
   function toggleRunning() {
     const config = normalizeAndStoreSettings();
     config.running = config.running === "true" ? "false" : "true";
     storageSet("config", JSON.stringify(config));
     applyCurrentRuntimeSettings(true);
-    add_log("running set to " + config.running);
+    add_log("Aktivierungszustand gesetzt: " + (config.running === "true" ? "Aktiv" : "Gestoppt"));
     location.reload();
   }
   function restartScript() {
