@@ -1,6 +1,7 @@
 // ==UserScript==
-// @name         UI: Reliquien
-// @version      3.6.11
+// @name         Reliquiensrtipz
+// @namespace    reliquiensrtipz
+// @version      3.6.12
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -27,7 +28,7 @@
         if (storedSettings && typeof storedSettings === 'object' && !Array.isArray(storedSettings)) {
             settings = storedSettings;
         }
-    } catch {}
+    } catch { }
 
     const SORT_LABELS = {
         'quality_desc': 'Qualität (absteigend)',
@@ -49,7 +50,7 @@
     };
 
     const saveSettings = () => {
-        try { localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(CONFIG)); } catch {}
+        try { localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(CONFIG)); } catch { }
     };
 
     function calculateResourceFactor(relic) {
@@ -84,7 +85,7 @@
     function initDiscoveredByToggle() {
         if (document.getElementById('reliquiensrtipz-discovered-by-toggle')) return;
         const nav = Array.from(document.querySelectorAll('table.vis'))
-        .find(t => t.querySelector('a[href*="screen=relic_system"][href*="mode=inventory"]'));
+            .find(t => t.querySelector('a[href*="screen=relic_system"][href*="mode=inventory"]'));
         const row = nav?.querySelector('tr');
         if (!nav || !row) return;
 
@@ -175,7 +176,7 @@
         document.head.appendChild(style);
 
         let saved = {};
-        try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch {}
+        try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { }
         const panels = [];
 
         const register = (id, label, defaultTop) => {
