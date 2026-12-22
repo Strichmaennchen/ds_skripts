@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.23
+// @version      1.0.24
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -73,12 +73,14 @@
 	}
 
 	const SETTINGS_KEY = 'auto-abschickbot:settings';
+	const RUNNING_STORAGE_PREFIX = 'auto-abschickbot:running:';
 	const AUTO_SEND_STORAGE_PREFIX = 'auto-abschickbot:auto-send:';
 	const PROCESSED_STORAGE_PREFIX = 'auto-abschickbot:processed:';
 	const GAME_COMMAND_KEY = 'auto-abschickbot:game-command';
 	const DEFAULTS = { clickBeforeSeconds: 30, dsPageTimeoutSeconds: 5, sendOffsetMs: 50, sendExpired: false, sendCondition: 'unchecked' };
 	const PAGE_LOAD_BUFFER_SECONDS = 5;
-	const MAX_CLOCK_DIFFERENCE_MS = 24 * 60 * 60 * 1000;
+	const SERVER_CLOCK_RETRY_MS = 250;
+	const MAX_SERVER_CLOCK_DISPLAY_DIFFERENCE_MS = 2000;
 	const EXPIRED_LAUNCH_INTERVAL_MS = 1000;
 	const CLOSE_TAB_DELAY_MS = 3000;
 
@@ -112,6 +114,35 @@
 	function formatSeconds(milliseconds) {
 		const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
 		return `${seconds} ${seconds === 1 ? 'Sekunde' : 'Sekunden'}`;
+	}
+
+	function wallTime(year, month, day, hour, minute, second, millisecond = 0) {
+		const value = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
+		const date = new Date(value);
+		return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+			date.getUTCDate() === day && date.getUTCHours() === hour &&
+			date.getUTCMinutes() === minute && date.getUTCSeconds() === second &&
+			date.getUTCMilliseconds() === millisecond ? value : NaN;
+	}
+
+	function parsePlanWallTime(value) {
+		const match = value.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?/);
+		return match ? wallTime(Number(match[3]), Number(match[2]), Number(match[1]), Number(match[4]),
+			Number(match[5]), Number(match[6] || 0), Number((match[7] || '').padEnd(3, '0'))) : NaN;
+	}
+
+	function readServerWallTime() {
+		const date = document.getElementById('serverDate')?.textContent.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+		const time = document.getElementById('serverTime')?.textContent.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+		return date && time ? wallTime(Number(date[3]), Number(date[2]), Number(date[1]),
+			Number(time[1]), Number(time[2]), Number(time[3])) : NaN;
+	}
+
+	function getCommandWallTime(command) {
+		if (Number.isFinite(command.sendWallTime)) return command.sendWallTime;
+		const date = new Date(command.sendAt);
+		return wallTime(date.getFullYear(), date.getMonth() + 1, date.getDate(),
+			date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
 	}
 
 	function getLaunchAt(sendAt, settings) {
@@ -244,40 +275,35 @@
 			if (command.buildingTarget) note.textContent += ` Katapultziel: ${command.type}.`;
 
 			const offsetMs = clamp(command.sendOffsetMs, -10000, 10000, DEFAULTS.sendOffsetMs);
-			const localNow = Date.now();
-			let serverNow;
-			try {
-				if (typeof window.Timing?.getCurrentServerTime === 'function') {
-					const rawServerTime = window.Timing.getCurrentServerTime();
-					if ((typeof rawServerTime === 'number' || typeof rawServerTime === 'string') && String(rawServerTime).trim() !== '') {
-						const value = Number(rawServerTime);
-						serverNow = value > 0 && value < 100000000000 ? value * 1000 : value;
-					}
-				}
-			} catch (error) {
-				console.warn('Auto Abschickbot: Serverzeit konnte nicht gelesen werden.', error);
-			}
-			if (!Number.isFinite(serverNow) || Math.abs(serverNow - localNow) > MAX_CLOCK_DIFFERENCE_MS) {
-				serverNow = localNow;
-				note.textContent = 'Warnung: Serverzeit ungültig oder nicht verfügbar. Lokale Uhr wird verwendet.';
-				console.warn('Auto Abschickbot: Serverzeit ungültig oder nicht verfügbar; lokale Uhr wird verwendet.');
-			}
-			const expired = command.sendAt <= serverNow;
-			const sendDelay = expired ? 0 : command.sendAt - serverNow + offsetMs;
-			const delay = Math.max(sendDelay, pageTimeoutMs);
-			const deadline = performance.now() + delay;
-			if (expired) {
-				note.textContent += ' Sendzeit abgelaufen; Versand nach dem Seiten-Timeout.';
-			} else if (pageTimeoutMs > sendDelay) {
-				note.textContent += ' Warnung: Sendzeit wegen Seiten-Timeout nicht erreichbar.';
-				console.warn('Auto Abschickbot: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.');
-			}
+			const pageReadyAt = performance.now() + pageTimeoutMs;
 			let finished = false;
 			let sendAttempted = false;
 			let sendTimer;
-			const countdownTimer = setInterval(() => {
-				timing.textContent = `Abschicken in ${formatSeconds(deadline - performance.now())}.`;
-			}, 250);
+			let countdownTimer;
+			let deadline = null;
+			let clockErrorLogged = false;
+			const getRemaining = () => {
+				let serverNow;
+				try {
+					const raw = window.Timing?.getCurrentServerTime?.();
+					serverNow = typeof raw === 'number' || (typeof raw === 'string' && raw.trim()) ? Number(raw) : NaN;
+				} catch (error) {
+					if (!clockErrorLogged) console.warn('Auto Abschickbot: Serverzeit konnte nicht gelesen werden.', error);
+					clockErrorLogged = true;
+					return null;
+				}
+				const date = new Date(serverNow);
+				const clockWallTime = wallTime(date.getFullYear(), date.getMonth() + 1, date.getDate(),
+					date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+				const displayedTime = readServerWallTime();
+				if (!Number.isFinite(serverNow) || serverNow < 100000000000 ||
+					!Number.isFinite(displayedTime) || !Number.isFinite(clockWallTime) ||
+					Math.abs(clockWallTime - displayedTime) > MAX_SERVER_CLOCK_DISPLAY_DIFFERENCE_MS) {
+					return null;
+				}
+				clockErrorLogged = false;
+				return Math.max(pageReadyAt - performance.now(), command.sendAt - serverNow + offsetMs);
+			};
 			const finishCommand = () => {
 				try {
 					sessionStorage.setItem(GAME_COMMAND_KEY, JSON.stringify({ sendAttempted: true }));
@@ -298,8 +324,16 @@
 			};
 			const sendWhenReady = () => {
 				if (finished) return;
-				const remaining = deadline - performance.now();
+				const remaining = getRemaining();
+				if (remaining === null) {
+					deadline = null;
+					timing.textContent = 'Serverzeit fehlt oder stimmt nicht mit der Anzeige überein. Kein automatischer Versand; Uhr und Zeitzone prüfen.';
+					sendTimer = setTimeout(sendWhenReady, SERVER_CLOCK_RETRY_MS);
+					return;
+				}
 				if (remaining > 0) {
+					deadline = performance.now() + remaining;
+					timing.textContent = `Abschicken in ${formatSeconds(remaining)} (Serverzeit).`;
 					sendTimer = setTimeout(sendWhenReady, Math.min(remaining, 2147483647));
 					return;
 				}
@@ -323,7 +357,8 @@
 				submit.click();
 			};
 			form.addEventListener('submit', event => {
-				if (performance.now() < deadline) {
+				const remaining = getRemaining();
+				if (!sendAttempted && (remaining === null || remaining > 0)) {
 					event.preventDefault();
 					event.stopImmediatePropagation();
 				} else if (!sendAttempted) {
@@ -336,8 +371,10 @@
 					}
 				}
 			}, true);
-			timing.textContent = `Abschicken in ${formatSeconds(delay)}.`;
-			sendTimer = setTimeout(sendWhenReady, Math.min(delay, 2147483647));
+			countdownTimer = setInterval(() => {
+				if (deadline !== null) timing.textContent = `Abschicken in ${formatSeconds(deadline - performance.now())} (Serverzeit).`;
+			}, 250);
+			sendWhenReady();
 			return;
 		}
 
@@ -382,7 +419,8 @@
 		};
 
 		const pageReadyAt = performance.now() + pageTimeoutMs;
-		if (Date.now() + 2 * pageTimeoutMs > command.sendAt) {
+		const serverNow = readServerWallTime();
+		if (Number.isFinite(serverNow) && serverNow + 2 * pageTimeoutMs > getCommandWallTime(command)) {
 			note.textContent = 'Warnung: Zu wenig Zeit für beide Seiten-Timeouts.';
 			console.warn('Auto Abschickbot: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.');
 		}
@@ -394,7 +432,8 @@
 				if (fakeError !== lastFakeError) console.warn(`Auto Abschickbot: ${fakeError}`);
 				lastFakeError = fakeError;
 				const timeoutStatus = remaining > 0 ? ` Timeout: noch ${formatSeconds(remaining)}.` : '';
-				const lateWarning = Date.now() + pageTimeoutMs > command.sendAt ? ' Sendzeit möglicherweise nicht erreichbar.' : '';
+				const currentServerTime = readServerWallTime();
+				const lateWarning = Number.isFinite(currentServerTime) && currentServerTime + pageTimeoutMs > getCommandWallTime(command) ? ' Sendzeit möglicherweise nicht erreichbar.' : '';
 				timing.textContent = `${fakeError} Neuer Versuch; kein Versand ohne gültige Vorlage.${timeoutStatus}${lateWarning}`;
 				setTimeout(advanceToConfirmation, 250);
 				return;
@@ -425,15 +464,27 @@
 
 		const settings = readSettings();
 		const plannerId = location.pathname.match(/attackPlanner\/(\d+)/)?.[1] || location.pathname;
+		const runningKey = RUNNING_STORAGE_PREFIX + plannerId;
 		let queue = [];
 		let pendingCommand = null;
 		let timer = null;
 		let running = false;
 		let lastExpiredLaunchAt = -Infinity;
 		let planReady = false;
-		let restartRequested = false;
 		let storageError = false;
 		let notifyingDsu = false;
+		let desiredRunning = false;
+		let lockController = null;
+		let releaseLock = null;
+		let lockGeneration = 0;
+
+		const releaseExecution = () => {
+			lockGeneration++;
+			lockController?.abort();
+			lockController = null;
+			releaseLock?.();
+			releaseLock = null;
+		};
 
 		const style = document.createElement('style');
 		style.textContent = `
@@ -559,7 +610,13 @@
 			beforeInput.value = String(settings.clickBeforeSeconds);
 			timeoutInput.value = String(settings.dsPageTimeoutSeconds);
 			offsetInput.value = String(settings.sendOffsetMs);
-			try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
+			try {
+				localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+				return true;
+			} catch (error) {
+				reportStorageError(error);
+				return false;
+			}
 		};
 
 		const getRows = () => {
@@ -599,7 +656,9 @@
 		const reportStorageError = error => {
 			storageError = true;
 			running = false;
+			desiredRunning = false;
 			clearTimeout(timer);
+			releaseExecution();
 			console.error('Auto Abschickbot: Statusspeicher nicht verfügbar.', error);
 			ensureAutoSendColumn();
 			render('Statusspeicher nicht verfügbar. Verarbeitung gestoppt; Spielseiten können bereits geöffnet sein.');
@@ -644,10 +703,12 @@
 			const type = (row.cells[6]?.querySelector('[data-content]')?.getAttribute('data-content') || row.cells[6]?.innerText || '').trim();
 			const buildingTarget = isCatapultCell(row.cells[5]) ? getBuildingTarget(row.cells[6]) : null;
 			const action = buildingTarget ? 'inc' : getActionForType(type);
-			const sendAt = parseSendTime(row.cells[7]?.innerText || '');
-			if (!anchor || !icon || !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo')) || !Number.isFinite(sendAt)) return null;
+			const sendTimeText = row.cells[7]?.innerText || '';
+			const sendAt = parseSendTime(sendTimeText);
+			const sendWallTime = parsePlanWallTime(sendTimeText);
+			if (!anchor || !icon || !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo')) || !Number.isFinite(sendAt) || !Number.isFinite(sendWallTime)) return null;
 
-			return { ...identity, type, action, buildingTarget, sendAt, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(identity.idKey) };
+			return { ...identity, type, action, buildingTarget, sendAt, sendWallTime, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(identity.idKey) };
 		};
 
 		const ensureAutoSendColumn = () => {
@@ -735,15 +796,15 @@
 		};
 
 		const render = message => {
-			stateLabel.textContent = running ? 'Läuft' : 'Gestoppt';
-			stateBadge.dataset.running = String(running);
-			toggleButton.dataset.running = String(running);
-			startButton.disabled = storageError || running || !planReady;
-			stopButton.disabled = !running;
+			stateLabel.textContent = desiredRunning ? (running ? 'Läuft' : 'Wartet') : 'Gestoppt';
+			stateBadge.dataset.running = String(desiredRunning);
+			toggleButton.dataset.running = String(desiredRunning);
+			startButton.disabled = storageError || desiredRunning || !planReady;
+			stopButton.disabled = !desiredRunning;
 			restartButton.disabled = storageError;
 			openNowButton.hidden = !pendingCommand;
 			if (storageError) {
-				status.textContent = 'Statusspeicher nicht verfügbar. Verarbeitung gestoppt; Spielseiten können bereits geöffnet sein.';
+				status.textContent = 'Statusspeicher nicht verfügbar. Verarbeitung gestoppt; gespeicherter Laufstatus möglicherweise unverändert. Geöffnete Spielseiten laufen weiter.';
 				return;
 			}
 			if (pendingCommand) {
@@ -752,6 +813,10 @@
 			}
 			if (message) {
 				status.textContent = message;
+				return;
+			}
+			if (desiredRunning && !running) {
+				status.textContent = planReady ? 'Wartet auf die Freigabe durch einen anderen Plan-Tab.' : 'Wartet auf die geladenen Planzeilen.';
 				return;
 			}
 			if (running && queue.length) {
@@ -772,6 +837,7 @@
 					targetId: url.searchParams.get('target'),
 					sourceVillage: url.searchParams.get('village'),
 					sendAt: command.sendAt,
+					sendWallTime: command.sendWallTime,
 					preparedAt: Date.now(),
 					sendOffsetMs: settings.sendOffsetMs,
 					dsPageTimeoutSeconds: settings.dsPageTimeoutSeconds
@@ -815,6 +881,17 @@
 		};
 
 		const openGamePage = command => {
+			try {
+				if (localStorage.getItem(runningKey) !== 'true') {
+					desiredRunning = false;
+					stopLocal();
+					render('Gestoppt. Bereits geöffnete Spielseiten bleiben unverändert.');
+					return false;
+				}
+			} catch (error) {
+				reportStorageError(error);
+				return false;
+			}
 			if (isProcessed(command.attackId)) {
 				if (queue[0]?.idKey === command.idKey) queue.shift();
 				pendingCommand = null;
@@ -891,15 +968,12 @@
 			}, Math.min(delay, 2147483647));
 		}
 
-		const start = (restart = false) => {
-			saveSettings();
+		const start = () => {
 			if (running || storageError) return;
 			if (!planReady) {
-				restartRequested ||= restart;
 				render('Warte, bis DS Ultimate die Planzeilen geladen hat.');
 				return;
 			}
-			restartRequested = false;
 
 			installAutoSendColumn();
 			const rows = getRows();
@@ -930,8 +1004,8 @@
 				} else {
 					message = `${eligibleCommands.length} passende Befehle erkannt; sie wurden bereits vorbereitet.`;
 				}
-				if (restart) running = true;
-				render(restart ? `Läuft. ${message}` : message);
+				running = true;
+				render(`Läuft. ${message}`);
 				return;
 			}
 
@@ -939,24 +1013,82 @@
 			scheduleNext(`${queue.length} passende Befehle geladen.${missingIds.length ? ` ${missingIds.length} ohne Angriffs-ID übersprungen.` : ''}`);
 		};
 
-		const stop = () => {
+		const stopLocal = () => {
 			running = false;
-			restartRequested = false;
 			pendingCommand = null;
 			clearTimeout(timer);
 			openNowButton.hidden = true;
-			render('Gestoppt. Bereits geöffnete Spielseiten bleiben unverändert.');
+			releaseExecution();
 		};
 
-		startButton.addEventListener('click', () => start());
+		const saveRunning = value => {
+			try {
+				localStorage.setItem(runningKey, String(value));
+				desiredRunning = value;
+				return true;
+			} catch (error) {
+				reportStorageError(error);
+				return false;
+			}
+		};
+
+		const requestExecution = () => {
+			if (!desiredRunning || !planReady || storageError || running || lockController || releaseLock) return;
+			if (!navigator.locks?.request) {
+				desiredRunning = false;
+				saveRunning(false);
+				render('Tab-Synchronisierung nicht verfügbar. Kein automatischer Start; bitte Browser prüfen.');
+				return;
+			}
+			const controller = new AbortController();
+			const generation = ++lockGeneration;
+			lockController = controller;
+			render('Wartet auf die Freigabe durch einen anderen Plan-Tab.');
+			navigator.locks.request(runningKey, { signal: controller.signal }, async () => {
+				if (generation !== lockGeneration || !desiredRunning || storageError) return;
+				lockController = null;
+				try {
+					if (localStorage.getItem(runningKey) !== 'true') {
+						desiredRunning = false;
+						render('Gestoppt.');
+						return;
+					}
+				} catch (error) {
+					reportStorageError(error);
+					return;
+				}
+				await new Promise(resolve => {
+					releaseLock = resolve;
+					start();
+				});
+			}).catch(error => {
+				if (error.name === 'AbortError' || generation !== lockGeneration) return;
+				console.error('Auto Abschickbot: Tab-Synchronisierung fehlgeschlagen.', error);
+				stopLocal();
+				if (saveRunning(false)) render('Tab-Synchronisierung fehlgeschlagen. Verarbeitung gestoppt.');
+			});
+		};
+
+		const stop = () => {
+			stopLocal();
+			if (!saveRunning(false)) return false;
+			render('Gestoppt. Bereits geöffnete Spielseiten bleiben unverändert.');
+			return true;
+		};
+
+		startButton.addEventListener('click', () => {
+			if (!saveSettings() || !saveRunning(true)) return;
+			requestExecution();
+		});
 		stopButton.addEventListener('click', stop);
 		panel.querySelector('#auto-abschickbot-restart').addEventListener('click', () => {
-			stop();
+			stopLocal();
 			queue = [];
-			start(true);
+			if (!saveSettings() || !saveRunning(true)) return;
+			requestExecution();
 		});
 		resetButton.addEventListener('click', () => {
-			stop();
+			if (!stop()) return;
 			try {
 				const keys = [];
 				for (let index = 0; index < localStorage.length; index++) {
@@ -996,6 +1128,33 @@
 			}
 		}, true);
 		window.addEventListener('storage', event => {
+			if (event.key === runningKey || event.key === null) {
+				try {
+					desiredRunning = localStorage.getItem(runningKey) === 'true';
+				} catch (error) {
+					reportStorageError(error);
+					return;
+				}
+				if (desiredRunning) requestExecution();
+				else {
+					stopLocal();
+					render('Gestoppt. Bereits geöffnete Spielseiten bleiben unverändert.');
+				}
+			}
+			if (event.key === SETTINGS_KEY || event.key === null) {
+				Object.assign(settings, readSettings());
+				beforeInput.value = String(settings.clickBeforeSeconds);
+				timeoutInput.value = String(settings.dsPageTimeoutSeconds);
+				offsetInput.value = String(settings.sendOffsetMs);
+				expiredInput.checked = settings.sendExpired;
+				conditionSelect.value = settings.sendCondition;
+				if (running) {
+					running = false;
+					pendingCommand = null;
+					clearTimeout(timer);
+					start();
+				}
+			}
 			if (event.key !== null && !event.key.startsWith(PROCESSED_STORAGE_PREFIX)) return;
 			ensureAutoSendColumn();
 			if (running) scheduleNext();
@@ -1009,30 +1168,44 @@
 			try { localStorage.setItem('auto-abschickbot:collapsed', String(collapsed)); } catch {}
 		});
 		const saveTimingSettings = () => {
-			saveSettings();
+			if (!saveSettings()) return;
 			if (running) scheduleNext();
 		};
 		beforeInput.addEventListener('change', saveTimingSettings);
 		timeoutInput.addEventListener('change', saveTimingSettings);
 		offsetInput.addEventListener('change', saveTimingSettings);
 		expiredInput.addEventListener('change', () => {
-			saveSettings();
+			if (!saveSettings()) return;
 			if (running) {
 				clearTimeout(timer);
 				pendingCommand = null;
 				running = false;
-				start(true);
+				start();
 			}
 		});
-		conditionSelect.addEventListener('change', saveSettings);
+		conditionSelect.addEventListener('change', () => {
+			if (!saveSettings()) return;
+			if (running) {
+				clearTimeout(timer);
+				pendingCommand = null;
+				running = false;
+				start();
+			}
+		});
 		setInterval(() => render(), 1000);
-		render('Warte auf die geladenen Planzeilen.');
+		try {
+			desiredRunning = localStorage.getItem(runningKey) === 'true';
+		} catch (error) {
+			reportStorageError(error);
+		}
+		if (!storageError) render('Warte auf die geladenen Planzeilen.');
 		const readinessTimer = setInterval(() => {
 			if (!isPlanReady()) return;
 			planReady = true;
 			clearInterval(readinessTimer);
 			installAutoSendColumn();
-			if (restartRequested) start(true);
+			if (storageError) return;
+			if (desiredRunning) requestExecution();
 			else render('Plan geladen. Start ist bereit.');
 		}, 250);
 	}
