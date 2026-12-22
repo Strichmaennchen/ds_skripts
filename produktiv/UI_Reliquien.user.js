@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Reliquiensrtipz
 // @namespace    reliquiensrtipz
-// @version      3.6.1
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Reliquiensrtipz.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Reliquiensrtipz.user.js
-// @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste, Sortier-String und Klick-Upgrade.
+// @version      3.6.10
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
+// @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
 // @match        https://*.die-staemme.de/game.php?village=*&screen=relic_*
 // @run-at       document-idle
 // @grant        none
@@ -14,17 +14,21 @@
 (() => {
     "use strict";
 
-    const STORAGE_KEY_SETTINGS = 'reliquiensrtipz:settings';
-    const settings = JSON.parse(localStorage.getItem(STORAGE_KEY_SETTINGS) || '{}');
-    const CONFIG = {
-        columns: Number(settings.columns) || 12,
-        rows: Number(settings.rows) || 6,
-        defaultSort: settings.defaultSort || 'quality_desc'
+    const RESOURCE_FACTOR_WEIGHTS = {
+        stableRecruitmentCost: 1.9,
+        lootCapacity: 1.5,
+        resourceProduction: 1.0,
+        barracksRecruitmentCost: 0.9
     };
 
-    const saveSettings = () => {
-        localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(CONFIG));
-    };
+    const STORAGE_KEY_SETTINGS = 'reliquiensrtipz:settings';
+    let settings = {};
+    try {
+        const storedSettings = JSON.parse(localStorage.getItem(STORAGE_KEY_SETTINGS) || '{}');
+        if (storedSettings && typeof storedSettings === 'object' && !Array.isArray(storedSettings)) {
+            settings = storedSettings;
+        }
+    } catch {}
 
     const SORT_LABELS = {
         'quality_desc': 'Qualität (absteigend)',
@@ -33,6 +37,49 @@
         'newest': 'Neueste',
         'perfect': 'Perfekte'
     };
+
+    const clampInteger = (value, min, max, fallback) => {
+        const parsed = Number.parseInt(value, 10);
+        return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+    };
+
+    const CONFIG = {
+        columns: clampInteger(settings.columns, 4, 25, 12),
+        rows: clampInteger(settings.rows, 2, 20, 6),
+        defaultSort: Object.prototype.hasOwnProperty.call(SORT_LABELS, settings.defaultSort) ? settings.defaultSort : 'quality_desc'
+    };
+
+    const saveSettings = () => {
+        try { localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(CONFIG)); } catch {}
+    };
+
+    function calculateResourceFactor(relic) {
+        if (!relic) return 0;
+
+        const stats = [relic.main_stat, ...(relic.sub_stats || [])];
+        return stats.reduce((total, stat) => {
+            if (!stat) return total;
+
+            const statName = stat.name || stat.benefit?.description || '';
+            const percentMatch = statName.match(/([+-]?\d+(?:[.,]\d+)?)\s*%/);
+            if (!percentMatch) return total;
+
+            const percent = Math.abs(Number(percentMatch[1].replace(',', '.')));
+            let weight = 0;
+
+            if (stat.effect_type === 'b_haul') {
+                weight = RESOURCE_FACTOR_WEIGHTS.lootCapacity;
+            } else if (['b_wood', 'b_stone', 'b_iron'].includes(stat.effect_type)) {
+                weight = RESOURCE_FACTOR_WEIGHTS.resourceProduction;
+            } else if (stat.effect_type === 'b_recruitment_cost' && /^Stall\s*:/i.test(statName)) {
+                weight = RESOURCE_FACTOR_WEIGHTS.stableRecruitmentCost;
+            } else if (stat.effect_type === 'b_recruitment_cost' && /^Kaserne\s*:/i.test(statName)) {
+                weight = RESOURCE_FACTOR_WEIGHTS.barracksRecruitmentCost;
+            }
+
+            return total + percent * weight;
+        }, 0);
+    }
 
     // --- 1. Discovered By Toggle ---
     function initDiscoveredByToggle() {
@@ -193,6 +240,12 @@
 
     // --- 3. Relic Grid, Inline-Setup, Grid-Grösse & Klick-Upgrade ---
     function initRelicGrid() {
+        const updateGridDimensions = () => {
+            document.documentElement.style.setProperty('--reliquiensrtipz-columns', String(CONFIG.columns));
+            document.documentElement.style.setProperty('--reliquiensrtipz-rows', String(CONFIG.rows));
+        };
+        updateGridDimensions();
+
         const style = document.createElement('style');
         style.textContent = `
             html, body {
@@ -208,8 +261,8 @@
             }
             .relics-grid-row > #relics {
                 display: grid !important;
-                grid-template-columns: repeat(${CONFIG.columns}, minmax(0, 1fr)) !important;
-                grid-template-rows: repeat(${CONFIG.rows}, 1fr) !important;
+                grid-template-columns: repeat(var(--reliquiensrtipz-columns, 12), minmax(0, 1fr)) !important;
+                grid-template-rows: repeat(var(--reliquiensrtipz-rows, 6), 1fr) !important;
                 grid-auto-rows: 55px !important;
                 width: 100% !important;
                 max-width: 100% !important;
@@ -265,6 +318,7 @@
             if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory) {
                 clearInterval(interval);
                 const inv = RelicSystem.Inventory;
+                initResourceFactor();
 
                 const pageSize = CONFIG.columns * CONFIG.rows;
                 inv.relics_per_page = pageSize;
@@ -298,11 +352,35 @@
                     controls.parentNode.insertBefore(settingsSpan, controls);
 
                     document.getElementById('rs_save').addEventListener('click', () => {
-                        CONFIG.columns = parseInt(document.getElementById('rs_cols').value) || 12;
-                        CONFIG.rows = parseInt(document.getElementById('rs_rows').value) || 6;
-                        CONFIG.defaultSort = document.getElementById('rs_sort').value;
+                        const columnsInput = document.getElementById('rs_cols');
+                        const rowsInput = document.getElementById('rs_rows');
+                        CONFIG.columns = clampInteger(columnsInput.value, 4, 25, CONFIG.columns);
+                        CONFIG.rows = clampInteger(rowsInput.value, 2, 20, CONFIG.rows);
+                        CONFIG.defaultSort = Object.prototype.hasOwnProperty.call(SORT_LABELS, document.getElementById('rs_sort').value)
+                            ? document.getElementById('rs_sort').value
+                            : 'quality_desc';
+                        columnsInput.value = String(CONFIG.columns);
+                        rowsInput.value = String(CONFIG.rows);
                         saveSettings();
-                        window.location.reload();
+
+                        updateGridDimensions();
+                        const newPageSize = CONFIG.columns * CONFIG.rows;
+                        inv.relics_per_page = newPageSize;
+                        if (inv.grid) {
+                            inv.grid.per_page = newPageSize;
+                            if (typeof inv.grid.setSort === 'function') inv.grid.setSort(CONFIG.defaultSort);
+                        }
+
+                        const sortSelect = document.getElementById('inventory_filter_sort');
+                        if (sortSelect) sortSelect.value = CONFIG.defaultSort;
+                        const sortText = document.getElementById('reliquiensrtipz-sort-text');
+                        if (sortText) sortText.textContent = SORT_LABELS[CONFIG.defaultSort];
+
+                        if (typeof inv.updateUIKeepingSelection === 'function') {
+                            inv.updateUIKeepingSelection();
+                        } else if (typeof inv.updateUI === 'function') {
+                            inv.updateUI();
+                        }
                     });
                 }
 
@@ -326,52 +404,62 @@
             }
         }, 50);
 
-        // Klick-Event für das direkte Übertragen ins Aufwerten-Panel
-        const gridContainer = document.getElementById('relics');
-        if (gridContainer) {
-            gridContainer.addEventListener('click', e => {
-                const img = e.target.closest('img[data-id]');
-                if (!img) return;
-
-                const relicId = img.dataset.id;
-                const gridPanel = RelicSystem?.Inventory?.RelicsGridPanel;
-
-                if (gridPanel) {
-                    if (gridPanel.selected_relic_id == relicId) {
-                        if (typeof gridPanel.deselectRelic === 'function') {
-                            gridPanel.deselectRelic();
-                        }
-                    } else {
-                        if (typeof gridPanel.selectInventoryRelic === 'function') {
-                            gridPanel.selectInventoryRelic(relicId);
-                        }
-                    }
-
-                    setTimeout(() => {
-                        const upgradeBtn = document.getElementById('add_relic_to_upgrade_panel_button');
-                        if (upgradeBtn) {
-                            upgradeBtn.click();
-                        } else if (RelicSystem?.Inventory?.UpgradePanel && typeof RelicSystem.Inventory.UpgradePanel.addRelicClick === 'function') {
-                            RelicSystem.Inventory.UpgradePanel.addRelicClick({ target: img });
-                        }
-                    }, 30);
-                }
-            });
-        }
     }
 
-    // --- 4. Hover Details Tooltip ---
+    // --- 4. Ressourcenfaktor in allen Reliquien-Detailansichten ---
+    function initResourceFactor() {
+        if (typeof RelicSystem === 'undefined' || typeof RelicSystem.getRelicDetailsDiv !== 'function') return;
+
+        if (!document.getElementById('reliquiensrtipz-resource-factor-style')) {
+            const style = document.createElement('style');
+            style.id = 'reliquiensrtipz-resource-factor-style';
+            style.textContent = `
+                .reliquiensrtipz-resource-factor {
+                    color: #1f5a38;
+                }
+                .reliquiensrtipz-resource-factor-value {
+                    font-weight: 700;
+                }
+            `;
+            document.head.appendChild(style);
+        }
+
+        if (RelicSystem.getRelicDetailsDiv.reliquiensrtipzWrapped) return;
+
+        const originalGetRelicDetailsDiv = RelicSystem.getRelicDetailsDiv;
+        const getRelicDetailsDivWithFactor = function (relic, ...args) {
+            const html = originalGetRelicDetailsDiv.call(this, relic, ...args);
+            const template = document.createElement('template');
+            template.innerHTML = html;
+
+            const discoveredBy = template.content.querySelector('.discovered_by');
+            if (discoveredBy && !discoveredBy.querySelector('.reliquiensrtipz-resource-factor')) {
+                const factor = document.createElement('span');
+                factor.className = 'reliquiensrtipz-resource-factor';
+                const value = document.createElement('span');
+                value.className = 'reliquiensrtipz-resource-factor-value';
+                value.textContent = calculateResourceFactor(relic).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+                factor.append('Ressourcenfaktor: ', value);
+                discoveredBy.append(document.createElement('br'), factor);
+            }
+
+            return template.innerHTML;
+        };
+        getRelicDetailsDivWithFactor.reliquiensrtipzWrapped = true;
+        RelicSystem.getRelicDetailsDiv = getRelicDetailsDivWithFactor;
+    }
+
+    // --- 5. Hover Details Tooltip ---
     function initHoverDetails() {
         const grid = document.getElementById('relics');
-        const selectedDetails = document.getElementById('selected_relic_details');
-        if (!grid || !selectedDetails || document.getElementById('relic-hover-details')) return;
+        if (!grid || document.getElementById('relic-hover-details')) return;
 
         const style = document.createElement('style');
         style.textContent = `
             #selected_relic_details { display: none !important; }
             #relic-hover-details {
-                position: fixed; z-index: 1001; width: auto; max-width: 300px;
-                height: auto; max-height: none; padding: 8px; box-sizing: border-box; overflow: visible;
+                position: fixed; z-index: 1001; width: auto; max-width: 320px;
+                height: auto; max-height: calc(100vh - 70px); padding: 8px; box-sizing: border-box; overflow: auto;
                 background: #f1e3c3; border: 1px solid #a78c61; border-radius: 7px;
                 box-shadow: 0 3px 10px #0004; color: #24190d; font-size: 12px;
             }
@@ -384,8 +472,6 @@
         tooltip.hidden = true;
         document.body.appendChild(tooltip);
 
-        let hoveredId = null;
-
         grid.addEventListener('pointerover', e => {
             const tile = e.target.closest('#relics > div');
             if (!tile || tile.contains(e.relatedTarget)) return;
@@ -393,34 +479,73 @@
             const img = tile.querySelector('img[data-id]');
             if (!img) return;
 
-            hoveredId = img.dataset.id;
-            if (!tile.classList.contains('relic-selected')) {
-                const gridPanel = RelicSystem?.Inventory?.RelicsGridPanel;
-                if (gridPanel && typeof gridPanel.selectInventoryRelic === 'function') {
-                    gridPanel.selectInventoryRelic(hoveredId);
-                }
-            }
+            const relic = RelicSystem?.getRelicById?.(img.dataset.id);
+            if (!relic || typeof RelicSystem.getRelicDetailsDiv !== 'function') return;
 
-            const details = selectedDetails.querySelector('.relic-details');
+            const preview = document.createElement('div');
+            preview.innerHTML = RelicSystem.getRelicDetailsDiv(relic, true, true);
+            const details = preview.querySelector('.relic-details');
             if (details && details.textContent.trim()) {
                 const clone = details.cloneNode(true);
-                clone.querySelectorAll('.buttons, script, iframe').forEach(n => n.remove());
+                clone.querySelectorAll('script, iframe').forEach(n => n.remove());
 
                 tooltip.replaceChildren(clone);
                 tooltip.hidden = false;
 
+                const bindAction = (selector, callback) => {
+                    const button = tooltip.querySelector(selector);
+                    if (!button) return;
+
+                    button.addEventListener('click', event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        tooltip.hidden = true;
+                        callback(button);
+                    });
+                };
+
+                bindAction('#equip_button', () => RelicSystem.Inventory.RelicDetailsPanel.equipRelicClick(relic.id));
+                bindAction('#add_relic_to_upgrade_panel_button', () => RelicSystem.Inventory.UpgradePanel.addRelicClick(relic.id));
+                bindAction('#reroll_button', button => Premium.checkElement(button, () => RelicSystem.Inventory.RelicDetailsPanel.reRollRelic(relic.id)));
+                tooltip.querySelectorAll('.relic-mark-button').forEach(button => {
+                    button.addEventListener('click', event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        tooltip.hidden = true;
+                        RelicSystem.Inventory.RelicDetailsPanel.markRelicClick(relic.id, button.dataset.mark);
+                    });
+                });
+
                 const rect = tile.getBoundingClientRect();
-                tooltip.style.left = `${Math.max(8, Math.min(rect.right + 8, window.innerWidth - 310))}px`;
+                tooltip.style.maxWidth = '320px';
+                const tooltipWidth = tooltip.getBoundingClientRect().width;
+                const rightSpace = window.innerWidth - rect.right;
+                const leftSpace = rect.left;
+                const placeRight = rightSpace >= tooltipWidth || (leftSpace < tooltipWidth && rightSpace >= leftSpace);
+                const availableSpace = placeRight ? rightSpace : leftSpace;
+
+                if (availableSpace < tooltipWidth) {
+                    tooltip.style.maxWidth = `${availableSpace}px`;
+                }
+
+                const placedWidth = tooltip.getBoundingClientRect().width;
+                tooltip.style.left = `${placeRight ? rect.right : rect.left - placedWidth}px`;
                 tooltip.style.top = `${Math.max(57, Math.min(rect.top, window.innerHeight - tooltip.offsetHeight - 8))}px`;
             }
         });
 
-        grid.addEventListener('pointerout', e => {
-            if (!e.relatedTarget || !grid.contains(e.relatedTarget)) {
-                tooltip.hidden = true;
-                hoveredId = null;
-            }
-        });
+        const isRelicTarget = target => {
+            if (!(target instanceof Element)) return false;
+            const tile = target.closest('#relics > div');
+            return !!tile && grid.contains(tile) && !!tile.querySelector('img[data-id]');
+        };
+
+        const hideTooltipIfLeaving = event => {
+            const target = event.relatedTarget;
+            if (!target || (!tooltip.contains(target) && !isRelicTarget(target))) tooltip.hidden = true;
+        };
+        grid.addEventListener('pointerout', hideTooltipIfLeaving);
+        tooltip.addEventListener('pointerout', hideTooltipIfLeaving);
     }
 
     // --- Execution ---
