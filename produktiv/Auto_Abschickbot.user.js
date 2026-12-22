@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.20
+// @version      1.0.21
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -289,74 +289,78 @@
 			return;
 		}
 
-		const expectedButton = document.getElementById(command.action === 'inc' ? 'target_attack' : 'target_support');
-		if (!expectedButton) {
-			timing.textContent = 'Passender Angriffs-/Unterstützungsbutton wurde nicht gefunden.';
-			return;
-		}
-
-		if (typeof command.type === 'string' && command.type.trim().toLowerCase() === 'fake') {
+		const isFake = typeof command.type === 'string' && command.type.trim().toLowerCase() === 'fake';
+		const applyFakeTemplate = () => {
 			const templates = window.TroopTemplates;
 			const template = templates?.current?.fake;
 			const templateField = form.querySelector('#template_id');
 			const unitInputs = [...form.querySelectorAll('input[id^="unit_input_"]')];
 			const expectedUnits = new Map();
-			if (template && Array.isArray(template.use_all)) {
+			if (template && (Array.isArray(template.use_all) || typeof template.use_all === 'string')) {
 				for (const input of unitInputs) {
 					const unit = input.id.slice('unit_input_'.length);
+					if (template[unit] == null) {
+						if (input.value.trim() && Number(input.value) !== 0) return 'Nicht in der Fake-Vorlage enthaltene Truppen sind eingetragen.';
+						continue;
+					}
 					const amount = Number(template[unit]);
 					const allCount = Number(input.getAttribute('data-all-count'));
-					if (template[unit] == null || !Number.isInteger(amount) ||
+					if (!Number.isInteger(amount) ||
 						((amount < 0 || template.use_all.includes(unit)) &&
 							(!input.hasAttribute('data-all-count') || !Number.isInteger(allCount) || allCount < 0))) {
-						expectedUnits.clear();
-						break;
+						return 'Fake-Vorlage enthält ungültige Truppenwerte.';
 					}
 					expectedUnits.set(input, template.use_all.includes(unit) ? allCount : amount < 0 ? Math.max(0, allCount + amount) : amount);
 				}
 			}
 			if (!templateField || typeof templates?.useTemplate !== 'function' ||
-				!unitInputs.length || expectedUnits.size !== unitInputs.length ||
+				!unitInputs.length || !expectedUnits.size ||
 				![...expectedUnits.values()].some(amount => amount > 0)) {
-				timing.textContent = 'Fake-Vorlage nicht verfügbar oder ungültig. Kein automatischer Versand; bitte manuell prüfen.';
-				console.error('Auto Abschickbot: Fake-Vorlage nicht verfügbar oder ungültig.');
-				return;
+				return 'Fake-Vorlage oder passende Truppen noch nicht verfügbar.';
 			}
 			try {
 				templates.useTemplate('fake');
 			} catch (error) {
-				timing.textContent = 'Fake-Vorlage konnte nicht angewendet werden. Kein automatischer Versand; bitte manuell prüfen.';
-				console.error('Auto Abschickbot: Fake-Vorlage konnte nicht angewendet werden.', error);
-				return;
+				return `Fake-Vorlage konnte nicht angewendet werden: ${error instanceof Error ? error.message : String(error)}.`;
 			}
 			if (templateField.value !== 'fake' || [...expectedUnits].some(([input, amount]) => Number(input.value) !== amount)) {
-				timing.textContent = 'Fake-Vorlage wurde nicht vollständig gesetzt. Kein automatischer Versand; bitte manuell prüfen.';
-				console.error('Auto Abschickbot: Fake-Vorlage wurde nicht vollständig gesetzt.');
-				return;
+				return 'Fake-Vorlage wurde nicht vollständig gesetzt.';
 			}
-			note.textContent = 'Fake-Vorlage gesetzt. Der letzte Versandklick erfolgt automatisch nach Ablauf der Wartezeit.';
-		}
+			return null;
+		};
 
-		expectedButton.style.outline = '3px solid #526b2d';
-		expectedButton.style.outlineOffset = '2px';
-		const pageReadyAt = Date.now() + pageTimeoutMs;
-		if (pageReadyAt + pageTimeoutMs > command.sendAt) {
+		const pageReadyAt = performance.now() + pageTimeoutMs;
+		if (Date.now() + 2 * pageTimeoutMs > command.sendAt) {
 			note.textContent = 'Warnung: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.';
 			console.warn('Auto Abschickbot: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.');
 		}
+		let lastFakeError = null;
 		const advanceToConfirmation = () => {
-			const remaining = pageReadyAt - Date.now();
+			const fakeError = isFake ? applyFakeTemplate() : null;
+			const remaining = pageReadyAt - performance.now();
+			if (fakeError) {
+				if (fakeError !== lastFakeError) console.warn(`Auto Abschickbot: ${fakeError}`);
+				lastFakeError = fakeError;
+				const lateWarning = Date.now() + pageTimeoutMs > command.sendAt ? ' Die Sendzeit kann möglicherweise nicht mehr eingehalten werden.' : '';
+				timing.textContent = `${fakeError} Neuer Versuch; kein automatischer Versand ohne gültige Fake-Vorlage.${lateWarning}`;
+				setTimeout(advanceToConfirmation, 250);
+				return;
+			}
+			lastFakeError = null;
 			if (remaining > 0) {
 				timing.textContent = `DS-Seite wird noch ${formatDuration(remaining)} stabilisiert. Öffnung der Bestätigungsseite wartet bis zum Ablauf des Timeout. Sendzeit: ${new Date(command.sendAt).toLocaleString('de-DE')}.`;
 				setTimeout(advanceToConfirmation, Math.min(remaining, 250));
 				return;
 			}
 
-			if (!expectedButton.isConnected || expectedButton.disabled) {
+			const expectedButton = document.getElementById(command.action === 'inc' ? 'target_attack' : 'target_support');
+			if (!expectedButton || expectedButton.disabled) {
 				timing.textContent = 'Spielbutton wird noch geladen. Neuer Versuch nach dem Seiten-Timeout.';
 				setTimeout(advanceToConfirmation, 250);
 				return;
 			}
+			expectedButton.style.outline = '3px solid #526b2d';
+			expectedButton.style.outlineOffset = '2px';
 			timing.textContent = 'Seiten-Timeout abgelaufen. Öffne die Bestätigungsseite.';
 			expectedButton.click();
 		};
