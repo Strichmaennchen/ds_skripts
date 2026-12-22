@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.16
+// @version      3.6.17
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -14,7 +14,7 @@
 (() => {
     "use strict";
 
-    const RESOURCE_FACTOR_WEIGHTS = {
+    const DEFAULT_RESOURCE_FACTOR_WEIGHTS = {
         stableRecruitmentCost: 1.9,
         lootCapacity: 1.5,
         resourceProduction: 1.0,
@@ -28,7 +28,9 @@
         if (storedSettings && typeof storedSettings === 'object' && !Array.isArray(storedSettings)) {
             settings = storedSettings;
         }
-    } catch { }
+    } catch (error) {
+        console.error('UI: Reliquien: Einstellungen konnten nicht gelesen werden.', error);
+    }
 
     const SORT_LABELS = {
         'quality_desc': 'Qualität (absteigend)',
@@ -36,8 +38,8 @@
         'type': 'Typ',
         'newest': 'Neueste',
         'perfect': 'Perfekte',
-        'resource_desc': 'Rohstofffaktor (absteigend)',
-        'resource_asc': 'Rohstofffaktor (aufsteigend)'
+        'resource_desc': 'Rohstofffaktor (gesamt)',
+        'resource_only_desc': 'Rohstofffaktor (ohne Truppen)'
     };
 
     const clampInteger = (value, min, max, fallback) => {
@@ -45,43 +47,88 @@
         return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
     };
 
+    const MAX_RESOURCE_FACTOR_WEIGHT = 1000000;
+    const RESOURCE_FACTOR_TOOLTIP = 'Gesamt (Ressis / Truppenprod)';
+    const readResourceFactorWeights = storedWeights => {
+        const weights = {};
+        for (const [key, defaultValue] of Object.entries(DEFAULT_RESOURCE_FACTOR_WEIGHTS)) {
+            const value = storedWeights?.[key];
+            weights[key] = typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_RESOURCE_FACTOR_WEIGHT
+                ? value : defaultValue;
+            if (value !== undefined && weights[key] !== value) {
+                console.warn(`UI: Reliquien: Ungültiges Gewicht für ${key}, Standardwert wird verwendet.`);
+            }
+        }
+        return weights;
+    };
+
     const CONFIG = {
         columns: clampInteger(settings.columns, 4, 25, 12),
         rows: clampInteger(settings.rows, 2, 20, 6),
-        defaultSort: Object.prototype.hasOwnProperty.call(SORT_LABELS, settings.defaultSort) ? settings.defaultSort : 'quality_desc'
+        defaultSort: settings.defaultSort === 'resource_asc' ? 'resource_desc'
+            : Object.prototype.hasOwnProperty.call(SORT_LABELS, settings.defaultSort) ? settings.defaultSort : 'quality_desc',
+        resourceFactorWeights: readResourceFactorWeights(settings.resourceFactorWeights),
+        showDiscoveredBy: typeof settings.showDiscoveredBy === 'boolean'
+            ? settings.showDiscoveredBy : localStorage.getItem('reliquiensrtipz:show-discovered-by') !== 'false'
     };
 
-    const saveSettings = () => {
-        try { localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(CONFIG)); } catch { }
+    const saveConfig = nextConfig => {
+        try {
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(nextConfig));
+        } catch (error) {
+            console.error('UI: Reliquien: Einstellungen konnten nicht gespeichert werden.', error);
+            alert('Die Einstellungen konnten nicht gespeichert werden. Bitte überprüfe den Browserspeicher.');
+            return false;
+        }
+        Object.assign(CONFIG, nextConfig);
+        document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !CONFIG.showDiscoveredBy);
+        return true;
     };
+
+    function showSaveConfirmation(message) {
+        if (typeof UI !== 'undefined' && typeof UI.SuccessMessage === 'function') {
+            UI.SuccessMessage(message);
+        } else {
+            console.warn(`UI: Reliquien: Bestätigung konnte nicht angezeigt werden: ${message}`);
+        }
+    }
 
     function calculateStatsResourceFactor(stats) {
-        return stats.reduce((total, stat) => {
-            if (!stat) return total;
+        return stats.reduce((factor, stat) => {
+            if (!stat) return factor;
 
             const statName = stat.name || stat.benefit?.description || '';
             const percentMatch = statName.match(/([+-]?\d+(?:[.,]\d+)?)\s*%/);
-            if (!percentMatch) return total;
+            if (!percentMatch) return factor;
 
             const percent = Math.abs(Number(percentMatch[1].replace(',', '.')));
-            let weight = 0;
+            const weights = CONFIG.resourceFactorWeights;
 
             if (stat.effect_type === 'b_haul') {
-                weight = RESOURCE_FACTOR_WEIGHTS.lootCapacity;
+                factor.resources += percent * weights.lootCapacity;
             } else if (['b_wood', 'b_stone', 'b_iron'].includes(stat.effect_type)) {
-                weight = RESOURCE_FACTOR_WEIGHTS.resourceProduction;
+                factor.resources += percent * weights.resourceProduction;
             } else if (stat.effect_type === 'b_recruitment_cost' && /^Stall\s*:/i.test(statName)) {
-                weight = RESOURCE_FACTOR_WEIGHTS.stableRecruitmentCost;
+                factor.recruitment += percent * weights.stableRecruitmentCost;
             } else if (stat.effect_type === 'b_recruitment_cost' && /^Kaserne\s*:/i.test(statName)) {
-                weight = RESOURCE_FACTOR_WEIGHTS.barracksRecruitmentCost;
+                factor.recruitment += percent * weights.barracksRecruitmentCost;
             }
 
-            return total + percent * weight;
-        }, 0);
+            return factor;
+        }, { resources: 0, recruitment: 0 });
     }
 
     function calculateResourceFactor(relic) {
-        return relic ? calculateStatsResourceFactor([relic.main_stat, ...(relic.sub_stats || [])]) : 0;
+        return calculateStatsResourceFactor(relic ? [relic.main_stat, ...(relic.sub_stats || [])] : []);
+    }
+
+    function factorSortValue(factor, sort) {
+        return factor.resources + (sort === 'resource_only_desc' ? 0 : factor.recruitment);
+    }
+
+    function formatResourceFactor(factor) {
+        const format = value => value.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+        return `${format(factor.resources + factor.recruitment)} (${format(factor.resources)} / ${format(factor.recruitment)})`;
     }
 
     function initResourceSort() {
@@ -93,22 +140,21 @@
 
         const originalCompareStacks = RelicGrid.compareStacks;
         const compareStacks = function (sort) {
-            if (sort !== 'resource_desc' && sort !== 'resource_asc') {
+            if (sort !== 'resource_desc' && sort !== 'resource_only_desc') {
                 return originalCompareStacks.call(this, sort);
             }
             const fallback = originalCompareStacks.call(this, 'quality_desc');
-            const direction = sort === 'resource_desc' ? -1 : 1;
-            return (left, right) => direction * (calculateResourceFactor(left.representative) -
-                calculateResourceFactor(right.representative)) || fallback(left, right);
+            return (left, right) => factorSortValue(calculateResourceFactor(right.representative), sort) -
+                factorSortValue(calculateResourceFactor(left.representative), sort) || fallback(left, right);
         };
         compareStacks.reliquiensrtipzResourceSort = true;
         RelicGrid.compareStacks = compareStacks;
-        const section = relic => {
-            const value = calculateResourceFactor(relic).toLocaleString('de-DE', { maximumFractionDigits: 2 });
-            return { key: `resource-${value}`, label: `Rohstofffaktor: ${value}` };
+        const section = sort => relic => {
+            const value = factorSortValue(calculateResourceFactor(relic), sort);
+            return { key: `resource-${value}`, label: `${SORT_LABELS[sort]}: ${value.toLocaleString('de-DE', { maximumFractionDigits: 2 })}` };
         };
-        RelicGrid.SECTIONS.resource_desc = section;
-        RelicGrid.SECTIONS.resource_asc = section;
+        RelicGrid.SECTIONS.resource_desc = section('resource_desc');
+        RelicGrid.SECTIONS.resource_only_desc = section('resource_only_desc');
         return true;
     }
 
@@ -163,10 +209,10 @@
                 if (!factor) {
                     factor = document.createElement('span');
                     factor.className = 'reliquiensrtipz-overview-factor';
-                    factor.title = 'Rohstofffaktor';
+                    factor.title = RESOURCE_FACTOR_TOOLTIP;
                     heading.appendChild(factor);
                 }
-                const text = calculateStatsResourceFactor(stats).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+                const text = formatResourceFactor(calculateStatsResourceFactor(stats));
                 if (factor.textContent !== text) factor.textContent = text;
                 const label = `Rohstofffaktor: ${text}`;
                 if (factor.getAttribute('aria-label') !== label) factor.setAttribute('aria-label', label);
@@ -174,58 +220,120 @@
         };
         render();
         new MutationObserver(render).observe(overview, { childList: true, characterData: true, subtree: true });
+        window.addEventListener('reliquiensrtipz-settings-changed', render);
     }
 
-    // --- 1. Discovered By Toggle ---
-    function initDiscoveredByToggle() {
-        if (document.getElementById('reliquiensrtipz-discovered-by-toggle')) return;
-        const nav = Array.from(document.querySelectorAll('table.vis'))
-            .find(t => t.querySelector('a[href*="screen=relic_system"][href*="mode=inventory"]'));
-        const row = nav?.querySelector('tr');
-        if (!nav || !row) return;
-
+    function initSettingsDialog() {
         const style = document.createElement('style');
         style.textContent = `
             html.reliquiensrtipz-hide-discovered-by .discovered_by { display: none !important; }
-            table.reliquiensrtipz-relic-nav { width: 100%; }
-            td.reliquiensrtipz-discovered-by-cell { width: 100%; text-align: right; white-space: nowrap; }
-            #reliquiensrtipz-discovered-by-toggle {
-                display: inline-block; padding: 2px 6px; border: 1px solid #a78c61;
-                border-radius: 8px; background: #f1e3c3; color: #6e593b;
-                font: 11px Verdana, sans-serif; cursor: pointer; user-select: none;
+            #rs_settings_dialog {
+                box-sizing: border-box; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+                border: 1px solid #bca77e; border-radius: 12px; padding: 22px;
+                background: #fcf6e8; color: #382919; font: 12px Verdana, sans-serif;
+                box-shadow: 0 12px 40px #24170c66;
             }
-            #reliquiensrtipz-discovered-by-toggle[aria-pressed="false"] { opacity: .65; }
+            #rs_settings_dialog::backdrop { background: #21160999; }
+            #rs_settings_dialog h2 { margin: 0 0 8px; font-size: 18px; color: #382919; }
+            #rs_settings_dialog h3 { margin: 10px 0 2px; font-size: 14px; color: #604526; }
+            #rs_settings_dialog .rs-row {
+                display: flex; align-items: center; justify-content: space-between;
+                gap: 16px; padding: 1px 0; font-weight: bold; color: #695139;
+            }
+            #rs_settings_dialog input[type="number"] {
+                box-sizing: border-box; width: 120px; max-width: 40%; height: 32px; border: 1px solid #c5b28e;
+                border-radius: 6px; padding: 5px 8px; background: #fffdf8; color: #302316;
+                font: 12px Verdana, sans-serif;
+            }
+            #rs_settings_dialog input[type="checkbox"] { width: 18px; height: 18px; accent-color: #775431; }
+            #rs_settings_dialog button, #rs_overview_settings {
+                min-height: 32px; border: 1px solid #80613d; border-radius: 6px; padding: 6px 12px;
+                background: #775431; color: #fffaf0; font: bold 12px Verdana, sans-serif; cursor: pointer;
+            }
+            #rs_settings_dialog button:hover, #rs_overview_settings:hover { filter: brightness(1.12); }
+            #rs_settings_dialog .rs-secondary, #rs_overview_settings { background: #fffaf0; color: #604526; }
+            #rs_settings_dialog .rs-actions {
+                display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px;
+            }
+            #rs_overview_settings { display: block; margin: 8px 0; }
         `;
         document.head.appendChild(style);
-        nav.classList.add('reliquiensrtipz-relic-nav');
-
-        let visible = localStorage.getItem('reliquiensrtipz:show-discovered-by') !== 'false';
-        const cell = document.createElement('td');
-        cell.className = 'center reliquiensrtipz-discovered-by-cell';
-        const toggle = document.createElement('span');
-        toggle.id = 'reliquiensrtipz-discovered-by-toggle';
-        toggle.setAttribute('role', 'button');
-        toggle.tabIndex = 0;
-        cell.appendChild(toggle);
-        row.appendChild(cell);
-
-        const render = () => {
-            document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !visible);
-            toggle.setAttribute('aria-pressed', String(visible));
-            toggle.textContent = visible ? 'Entdeckt von: an' : 'Entdeckt von: aus';
-        };
-
-        const toggleState = () => {
-            visible = !visible;
-            localStorage.setItem('reliquiensrtipz:show-discovered-by', String(visible));
-            render();
-        };
-
-        toggle.addEventListener('click', toggleState);
-        toggle.addEventListener('keydown', e => {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleState(); }
+        document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !CONFIG.showDiscoveredBy);
+        const dialog = document.createElement('dialog');
+        dialog.id = 'rs_settings_dialog';
+        dialog.setAttribute('aria-labelledby', 'rs_settings_title');
+        dialog.innerHTML = `
+            <h2 id="rs_settings_title">Einstellungen</h2>
+            <h3>Allgemein</h3>
+            <label class="rs-row">"Entdeckt von" anzeigen <input type="checkbox" id="rs_show_discovered_by"></label>
+            <h3>Rohstofffaktoren</h3>
+            <label class="rs-row">Stall-Rekrutierungskosten <input type="number" id="rs_weight_stableRecruitmentCost" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
+            <label class="rs-row">Beutekapazität <input type="number" id="rs_weight_lootCapacity" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
+            <label class="rs-row">Rohstoffproduktion <input type="number" id="rs_weight_resourceProduction" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
+            <label class="rs-row">Kaserne-Rekrutierungskosten <input type="number" id="rs_weight_barracksRecruitmentCost" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
+            <div class="rs-actions">
+                <button type="button" id="rs_close_settings" class="rs-secondary">Abbrechen</button>
+                <button type="button" id="rs_save_weights">Speichern</button>
+            </div>
+        `;
+        document.body.appendChild(dialog);
+        document.getElementById('rs_close_settings').addEventListener('click', () => dialog.close());
+        document.getElementById('rs_save_weights').addEventListener('click', () => {
+            const weights = {};
+            for (const key of Object.keys(DEFAULT_RESOURCE_FACTOR_WEIGHTS)) {
+                const input = document.getElementById(`rs_weight_${key}`);
+                const value = input.valueAsNumber;
+                if (!Number.isFinite(value) || value < 0 || value > MAX_RESOURCE_FACTOR_WEIGHT) {
+                    input.setCustomValidity(`Bitte einen Wert zwischen 0 und ${MAX_RESOURCE_FACTOR_WEIGHT} eingeben.`);
+                    input.reportValidity();
+                    input.setCustomValidity('');
+                    return;
+                }
+                weights[key] = value;
+            }
+            const showDiscoveredBy = document.getElementById('rs_show_discovered_by').checked;
+            const weightsChanged = Object.keys(weights).some(key => weights[key] !== CONFIG.resourceFactorWeights[key]);
+            if (!saveConfig({ ...CONFIG, resourceFactorWeights: weights, showDiscoveredBy })) return;
+            dialog.close();
+            window.dispatchEvent(new CustomEvent('reliquiensrtipz-settings-changed', { detail: { weightsChanged } }));
+            showSaveConfirmation('Einstellungen gespeichert');
         });
-        render();
+        window.addEventListener('storage', event => {
+            if (event.key !== STORAGE_KEY_SETTINGS) return;
+            try {
+                const updated = event.newValue ? JSON.parse(event.newValue) : {};
+                const weights = readResourceFactorWeights(updated?.resourceFactorWeights);
+                const weightsChanged = Object.keys(weights).some(key => weights[key] !== CONFIG.resourceFactorWeights[key]);
+                CONFIG.resourceFactorWeights = weights;
+                CONFIG.showDiscoveredBy = typeof updated?.showDiscoveredBy === 'boolean'
+                    ? updated.showDiscoveredBy : localStorage.getItem('reliquiensrtipz:show-discovered-by') !== 'false';
+                document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !CONFIG.showDiscoveredBy);
+                window.dispatchEvent(new CustomEvent('reliquiensrtipz-settings-changed', { detail: { weightsChanged } }));
+            } catch (error) {
+                console.error('UI: Reliquien: Einstellungen konnten nicht gelesen werden.', error);
+            }
+        });
+    }
+
+    function openSettingsDialog() {
+        for (const key of Object.keys(DEFAULT_RESOURCE_FACTOR_WEIGHTS)) {
+            document.getElementById(`rs_weight_${key}`).value = String(CONFIG.resourceFactorWeights[key]);
+        }
+        document.getElementById('rs_show_discovered_by').checked = CONFIG.showDiscoveredBy;
+        document.getElementById('rs_settings_dialog').showModal();
+    }
+
+    function initOverviewSettingsButton() {
+        if (!document.getElementById('page_relic_overview')) return;
+        const nav = Array.from(document.querySelectorAll('table.vis'))
+            .find(table => table.querySelector('a[href*="screen=relic_system"][href*="mode=inventory"]'));
+        const anchor = nav || document.getElementById('page_relic_overview');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = 'rs_overview_settings';
+        button.textContent = 'Einstellungen';
+        button.addEventListener('click', openSettingsDialog);
+        anchor.insertAdjacentElement('afterend', button);
     }
 
     // --- 2. Docked Panels ---
@@ -392,20 +500,41 @@
                 font-weight: bold;
                 color: #24190d;
             }
-            /* Styling für das Einstellungs-SPAN in einer Zeile drüber */
             #reliquiensrtipz-inline-settings {
-                display: block;
-                background: #f1e3c3;
-                border: 1px solid #a78c61;
-                padding: 4px 8px;
-                margin-bottom: 6px;
-                border-radius: 4px;
-                font-size: 11px;
+                display: flex; flex-wrap: wrap; align-items: end; gap: 10px;
+                background: linear-gradient(135deg, #fcf6e8, #eee0c2);
+                border: 1px solid #bca77e; border-radius: 10px; padding: 12px 14px;
+                margin-bottom: 8px; box-shadow: 0 2px 6px #4e33171a; color: #382919;
+                font: 12px Verdana, sans-serif;
+            }
+            #reliquiensrtipz-inline-settings .rs-heading {
+                align-self: center; margin-right: 4px; font-size: 13px;
+            }
+            #reliquiensrtipz-inline-settings label {
+                display: flex; flex-direction: column; gap: 5px; font-weight: bold; color: #695139;
             }
             #reliquiensrtipz-inline-settings input, #reliquiensrtipz-inline-settings select {
-                font-size: 11px;
-                padding: 1px 3px;
-                margin-right: 8px;
+                box-sizing: border-box; height: 32px; border: 1px solid #c5b28e;
+                border-radius: 6px; padding: 5px 8px; background: #fffdf8; color: #302316;
+                font: 12px Verdana, sans-serif;
+            }
+            #reliquiensrtipz-inline-settings input { width: 70px; }
+            #reliquiensrtipz-inline-settings select { max-width: 100%; }
+            #reliquiensrtipz-inline-settings button {
+                min-height: 32px; border: 1px solid #80613d; border-radius: 6px;
+                padding: 6px 12px; background: #775431; color: #fffaf0;
+                font: bold 12px Verdana, sans-serif; cursor: pointer;
+            }
+            #reliquiensrtipz-inline-settings button:hover { filter: brightness(1.12); }
+            #reliquiensrtipz-inline-settings .rs-secondary {
+                background: #fffaf0; color: #604526;
+            }
+            #relics .reliquiensrtipz-tile-factor {
+                position: absolute; z-index: 1; bottom: 0; left: 1px; right: 1px;
+                box-sizing: border-box; padding: 2px 1px; border-radius: 3px 3px 0 0;
+                background: #fff9e8e8; color: #1f5a38; text-align: center;
+                font: bold clamp(7px, 0.6vw, 10px)/1.1 Verdana, sans-serif;
+                overflow-wrap: anywhere; pointer-events: none;
             }
         `;
         document.head.appendChild(style);
@@ -427,40 +556,52 @@
                     inv.grid.per_page = pageSize;
                 }
 
-                // Einstellungen als SPAN oberhalb der Controls einfügen
+                const gridElement = document.getElementById('relics');
+                const renderTileFactors = () => {
+                    if (!gridElement || typeof RelicSystem.getRelicById !== 'function') return;
+                    gridElement.querySelectorAll('img[data-id]').forEach(image => {
+                        const relic = RelicSystem.getRelicById(image.dataset.id);
+                        if (!relic) return;
+                        const tile = image.parentElement;
+                        let badge = tile.querySelector(':scope > .reliquiensrtipz-tile-factor');
+                        if (!badge) {
+                            badge = document.createElement('span');
+                            badge.className = 'reliquiensrtipz-tile-factor';
+                            tile.appendChild(badge);
+                        }
+                        const text = formatResourceFactor(calculateResourceFactor(relic));
+                        if (badge.textContent !== text) badge.textContent = text;
+                        tile.title = RESOURCE_FACTOR_TOOLTIP;
+                        badge.setAttribute('aria-label', `Rohstofffaktor: ${text}. ${RESOURCE_FACTOR_TOOLTIP}`);
+                    });
+                };
+                if (gridElement) {
+                    new MutationObserver(renderTileFactors).observe(gridElement, { childList: true, subtree: true });
+                }
+
                 const controls = document.querySelector('.relic-controls');
                 if (controls && !document.getElementById('reliquiensrtipz-inline-settings')) {
-                    const settingsSpan = document.createElement('span');
+                    const settingsSpan = document.createElement('div');
                     settingsSpan.id = 'reliquiensrtipz-inline-settings';
                     settingsSpan.innerHTML = `
-                        <strong>Skript-Setup:</strong>
-                        Spalten: <input type="number" id="rs_cols" value="${CONFIG.columns}" min="4" max="25" style="width: 40px;">
-                        Zeilen: <input type="number" id="rs_rows" value="${CONFIG.rows}" min="2" max="20" style="width: 40px;">
-                        Sortierung: <select id="rs_sort" style="width: 120px;">
+                        <strong class="rs-heading">Setup</strong>
+                        <label>Spalten <input type="number" id="rs_cols" value="${CONFIG.columns}" min="4" max="25"></label>
+                        <label>Zeilen <input type="number" id="rs_rows" value="${CONFIG.rows}" min="2" max="20"></label>
+                        <label>Sortierung <select id="rs_sort">
                             <option value="quality_desc" ${CONFIG.defaultSort === 'quality_desc' ? 'selected' : ''}>Qualität (absteigend)</option>
                             <option value="quality_asc" ${CONFIG.defaultSort === 'quality_asc' ? 'selected' : ''}>Qualität (aufsteigend)</option>
                             <option value="type" ${CONFIG.defaultSort === 'type' ? 'selected' : ''}>Typ</option>
                             <option value="newest" ${CONFIG.defaultSort === 'newest' ? 'selected' : ''}>Neueste</option>
                             <option value="perfect" ${CONFIG.defaultSort === 'perfect' ? 'selected' : ''}>Perfekte</option>
-                            <option value="resource_desc" ${CONFIG.defaultSort === 'resource_desc' ? 'selected' : ''}>Rohstofffaktor (absteigend)</option>
-                            <option value="resource_asc" ${CONFIG.defaultSort === 'resource_asc' ? 'selected' : ''}>Rohstofffaktor (aufsteigend)</option>
-                        </select>
-                        <button id="rs_save" class="btn" style="cursor: pointer; padding: 1px 6px;">Speichern</button>
+                            <option value="resource_desc" ${CONFIG.defaultSort === 'resource_desc' ? 'selected' : ''}>Rohstofffaktor (gesamt)</option>
+                            <option value="resource_only_desc" ${CONFIG.defaultSort === 'resource_only_desc' ? 'selected' : ''}>Rohstofffaktor (ohne Truppen)</option>
+                        </select></label>
+                        <button type="button" id="rs_save">Speichern</button>
+                        <button type="button" id="rs_open_settings" class="rs-secondary">Einstellungen</button>
                     `;
                     controls.parentNode.insertBefore(settingsSpan, controls);
 
-                    document.getElementById('rs_save').addEventListener('click', () => {
-                        const columnsInput = document.getElementById('rs_cols');
-                        const rowsInput = document.getElementById('rs_rows');
-                        CONFIG.columns = clampInteger(columnsInput.value, 4, 25, CONFIG.columns);
-                        CONFIG.rows = clampInteger(rowsInput.value, 2, 20, CONFIG.rows);
-                        CONFIG.defaultSort = Object.prototype.hasOwnProperty.call(SORT_LABELS, document.getElementById('rs_sort').value)
-                            ? document.getElementById('rs_sort').value
-                            : 'quality_desc';
-                        columnsInput.value = String(CONFIG.columns);
-                        rowsInput.value = String(CONFIG.rows);
-                        saveSettings();
-
+                    const refreshInventory = () => {
                         updateGridDimensions();
                         const newPageSize = CONFIG.columns * CONFIG.rows;
                         inv.relics_per_page = newPageSize;
@@ -474,18 +615,43 @@
                         const sortText = document.getElementById('reliquiensrtipz-sort-text');
                         if (sortText) sortText.textContent = SORT_LABELS[CONFIG.defaultSort];
 
+                        const tooltip = document.getElementById('relic-hover-details');
+                        if (tooltip) tooltip.hidden = true;
                         if (typeof inv.updateUIKeepingSelection === 'function') {
                             inv.updateUIKeepingSelection();
                         } else if (typeof inv.updateUI === 'function') {
                             inv.updateUI();
                         }
+                        renderTileFactors();
+                    };
+
+                    document.getElementById('rs_save').addEventListener('click', () => {
+                        const columnsInput = document.getElementById('rs_cols');
+                        const rowsInput = document.getElementById('rs_rows');
+                        const sortInput = document.getElementById('rs_sort');
+                        const nextConfig = {
+                            ...CONFIG,
+                            columns: clampInteger(columnsInput.value, 4, 25, CONFIG.columns),
+                            rows: clampInteger(rowsInput.value, 2, 20, CONFIG.rows),
+                            defaultSort: Object.prototype.hasOwnProperty.call(SORT_LABELS, sortInput.value) ? sortInput.value : 'quality_desc'
+                        };
+                        if (!saveConfig(nextConfig)) return;
+                        columnsInput.value = String(CONFIG.columns);
+                        rowsInput.value = String(CONFIG.rows);
+                        refreshInventory();
+                        showSaveConfirmation('Setup gespeichert');
+                    });
+
+                    document.getElementById('rs_open_settings').addEventListener('click', openSettingsDialog);
+                    window.addEventListener('reliquiensrtipz-settings-changed', event => {
+                        if (event.detail.weightsChanged) refreshInventory();
                     });
                 }
 
                 // Sortier-Text direkt hinter dem Label "Sortieren" platzieren
                 const sortSelect = document.getElementById('inventory_filter_sort');
                 if (sortSelect) {
-                    for (const key of ['resource_desc', 'resource_asc']) {
+                    for (const key of ['resource_desc', 'resource_only_desc']) {
                         if (![...sortSelect.options].some(option => option.value === key)) {
                             sortSelect.add(new Option(SORT_LABELS[key], key));
                         }
@@ -523,7 +689,6 @@
                     padding: 5px;
                 }
                 .reliquiensrtipz-resource-factor {
-                    color: #1f5a38;
                     padding: 2px;
                 }
                 .reliquiensrtipz-resource-factor-value {
@@ -553,9 +718,10 @@
             if (!details.querySelector('.reliquiensrtipz-resource-factor')) {
                 const factor = document.createElement('div');
                 factor.className = 'reliquiensrtipz-resource-factor';
+                factor.title = RESOURCE_FACTOR_TOOLTIP;
                 const value = document.createElement('span');
                 value.className = 'reliquiensrtipz-resource-factor-value';
-                value.textContent = calculateResourceFactor(relic).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+                value.textContent = formatResourceFactor(calculateResourceFactor(relic));
                 factor.append('Rohstofffaktor: ', value);
 
                 const body = details.querySelector('.body');
@@ -686,7 +852,8 @@
     }
 
     // --- Execution ---
-    initDiscoveredByToggle();
+    initSettingsDialog();
+    initOverviewSettingsButton();
     initDockedPanels();
     initRelicGrid();
     initOverviewResourceFactors();
