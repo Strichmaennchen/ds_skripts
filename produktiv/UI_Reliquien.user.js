@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.15
+// @version      3.6.16
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -35,7 +35,9 @@
         'quality_asc': 'Qualität (aufsteigend)',
         'type': 'Typ',
         'newest': 'Neueste',
-        'perfect': 'Perfekte'
+        'perfect': 'Perfekte',
+        'resource_desc': 'Rohstofffaktor (absteigend)',
+        'resource_asc': 'Rohstofffaktor (aufsteigend)'
     };
 
     const clampInteger = (value, min, max, fallback) => {
@@ -53,10 +55,7 @@
         try { localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(CONFIG)); } catch { }
     };
 
-    function calculateResourceFactor(relic) {
-        if (!relic) return 0;
-
-        const stats = [relic.main_stat, ...(relic.sub_stats || [])];
+    function calculateStatsResourceFactor(stats) {
         return stats.reduce((total, stat) => {
             if (!stat) return total;
 
@@ -79,6 +78,102 @@
 
             return total + percent * weight;
         }, 0);
+    }
+
+    function calculateResourceFactor(relic) {
+        return relic ? calculateStatsResourceFactor([relic.main_stat, ...(relic.sub_stats || [])]) : 0;
+    }
+
+    function initResourceSort() {
+        if (typeof RelicGrid === 'undefined' || typeof RelicGrid.compareStacks !== 'function' || !RelicGrid.SECTIONS) {
+            console.error('UI: Reliquien: Rohstofffaktor-Sortierung ist nicht verfügbar.');
+            return false;
+        }
+        if (RelicGrid.compareStacks.reliquiensrtipzResourceSort) return true;
+
+        const originalCompareStacks = RelicGrid.compareStacks;
+        const compareStacks = function (sort) {
+            if (sort !== 'resource_desc' && sort !== 'resource_asc') {
+                return originalCompareStacks.call(this, sort);
+            }
+            const fallback = originalCompareStacks.call(this, 'quality_desc');
+            const direction = sort === 'resource_desc' ? -1 : 1;
+            return (left, right) => direction * (calculateResourceFactor(left.representative) -
+                calculateResourceFactor(right.representative)) || fallback(left, right);
+        };
+        compareStacks.reliquiensrtipzResourceSort = true;
+        RelicGrid.compareStacks = compareStacks;
+        const section = relic => {
+            const value = calculateResourceFactor(relic).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+            return { key: `resource-${value}`, label: `Rohstofffaktor: ${value}` };
+        };
+        RelicGrid.SECTIONS.resource_desc = section;
+        RelicGrid.SECTIONS.resource_asc = section;
+        return true;
+    }
+
+    function getOverviewStat(name) {
+        let effectType = '';
+        if (/\b(?:Holz|Lehm|Eisen)produktion\b/i.test(name)) {
+            effectType = 'b_wood';
+        } else if (/\bBeutekapazität\b/i.test(name)) {
+            effectType = 'b_haul';
+        } else if (/^(?:Stall|Kaserne)\s*:.*\bRekrutierungskosten\b/i.test(name)) {
+            effectType = 'b_recruitment_cost';
+        }
+        return { name, effect_type: effectType };
+    }
+
+    function initOverviewResourceFactors() {
+        const overview = document.getElementById('page_relic_overview');
+        if (!overview) return;
+
+        const style = document.createElement('style');
+        style.textContent = `
+            #page_relic_overview .reliquiensrtipz-overview-heading {
+                display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-right: 7px;
+            }
+            #page_relic_overview .reliquiensrtipz-overview-factor {
+                color: #1f5a38; font-weight: 700; flex-shrink: 0;
+            }
+        `;
+        document.head.appendChild(style);
+
+        const render = () => {
+            overview.querySelectorAll('#relic_slots .relic-slot.used .description-container').forEach(description => {
+                let heading = description.querySelector(':scope > .reliquiensrtipz-overview-heading');
+                if (!heading) {
+                    const name = description.querySelector(':scope > strong');
+                    if (!name) return;
+                    heading = document.createElement('div');
+                    heading.className = 'reliquiensrtipz-overview-heading';
+                    name.before(heading);
+                    heading.appendChild(name);
+                }
+
+                const stats = [...description.querySelectorAll(':scope > div:not(.reliquiensrtipz-overview-heading)')]
+                    .map(element => element.textContent.trim())
+                    .filter(text => /^[^%]*[+-]?\d+(?:[.,]\d+)?\s*%/.test(text))
+                    .map(getOverviewStat);
+                let factor = heading.querySelector('.reliquiensrtipz-overview-factor');
+                if (!stats.length) {
+                    factor?.remove();
+                    return;
+                }
+                if (!factor) {
+                    factor = document.createElement('span');
+                    factor.className = 'reliquiensrtipz-overview-factor';
+                    factor.title = 'Rohstofffaktor';
+                    heading.appendChild(factor);
+                }
+                const text = calculateStatsResourceFactor(stats).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+                if (factor.textContent !== text) factor.textContent = text;
+                const label = `Rohstofffaktor: ${text}`;
+                if (factor.getAttribute('aria-label') !== label) factor.setAttribute('aria-label', label);
+            });
+        };
+        render();
+        new MutationObserver(render).observe(overview, { childList: true, characterData: true, subtree: true });
     }
 
     // --- 1. Discovered By Toggle ---
@@ -240,6 +335,7 @@
 
     // --- 3. Relic Grid, Inline-Setup, Grid-Grösse & Klick-Upgrade ---
     function initRelicGrid() {
+        if (document.getElementById('page_relic_overview')) return;
         const updateGridDimensions = () => {
             document.documentElement.style.setProperty('--reliquiensrtipz-columns', String(CONFIG.columns));
             document.documentElement.style.setProperty('--reliquiensrtipz-rows', String(CONFIG.rows));
@@ -319,6 +415,7 @@
                 clearInterval(interval);
                 const inv = RelicSystem.Inventory;
                 initResourceFactor();
+                if (!initResourceSort()) return;
                 const pageSize = CONFIG.columns * CONFIG.rows;
                 inv.relics_per_page = pageSize;
 
@@ -345,6 +442,8 @@
                             <option value="type" ${CONFIG.defaultSort === 'type' ? 'selected' : ''}>Typ</option>
                             <option value="newest" ${CONFIG.defaultSort === 'newest' ? 'selected' : ''}>Neueste</option>
                             <option value="perfect" ${CONFIG.defaultSort === 'perfect' ? 'selected' : ''}>Perfekte</option>
+                            <option value="resource_desc" ${CONFIG.defaultSort === 'resource_desc' ? 'selected' : ''}>Rohstofffaktor (absteigend)</option>
+                            <option value="resource_asc" ${CONFIG.defaultSort === 'resource_asc' ? 'selected' : ''}>Rohstofffaktor (aufsteigend)</option>
                         </select>
                         <button id="rs_save" class="btn" style="cursor: pointer; padding: 1px 6px;">Speichern</button>
                     `;
@@ -386,6 +485,11 @@
                 // Sortier-Text direkt hinter dem Label "Sortieren" platzieren
                 const sortSelect = document.getElementById('inventory_filter_sort');
                 if (sortSelect) {
+                    for (const key of ['resource_desc', 'resource_asc']) {
+                        if (![...sortSelect.options].some(option => option.value === key)) {
+                            sortSelect.add(new Option(SORT_LABELS[key], key));
+                        }
+                    }
                     sortSelect.value = CONFIG.defaultSort;
                     const labelElem = document.querySelector('label[for="inventory_filter_sort"]');
                     if (labelElem && !document.getElementById('reliquiensrtipz-sort-text')) {
@@ -585,6 +689,7 @@
     initDiscoveredByToggle();
     initDockedPanels();
     initRelicGrid();
+    initOverviewResourceFactors();
     initResourceFactor();
     setInterval(initResourceFactor, 1000);
     initHoverDetails();
