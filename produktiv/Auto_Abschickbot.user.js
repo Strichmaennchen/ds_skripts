@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Auto Abschickbot (Vorbereitung)
+// @name         Auto Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.15
+// @version      1.0.20
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -34,12 +34,52 @@
 		return TYPE_ACTION_MAP.find(([names]) => names.includes(typeKey))?.[1] ?? null;
 	}
 
+	const BUILDING_NAMES = {
+		main: ['hauptgebäude', 'headquarters', 'village headquarters'],
+		barracks: ['kaserne', 'barracks'],
+		stable: ['stall', 'stable'],
+		garage: ['werkstatt', 'workshop'],
+		snob: ['adelshof', 'academy'],
+		smith: ['schmiede', 'smithy'],
+		place: ['versammlungsplatz', 'rally point'],
+		market: ['marktplatz', 'market'],
+		wood: ['holzfällerlager', 'holzfäller', 'timber camp'],
+		stone: ['lehmgrube', 'clay pit'],
+		iron: ['eisenmine', 'iron mine'],
+		farm: ['bauernhof', 'farm'],
+		storage: ['speicher', 'warehouse'],
+		wall: ['wall'],
+		hide: ['versteck', 'hiding place'],
+		statue: ['statue'],
+		church: ['kirche', 'church'],
+		church_f: ['erste kirche', 'first church'],
+		watchtower: ['wachturm', 'watchtower'],
+	};
+
+	function getBuildingTarget(cell) {
+		const image = cell?.querySelector('img');
+		const src = image?.getAttribute('src') || '';
+		const icon = src.match(/\/buildings\/(?:[^/?#]+\/)*([^/?#.]+)\.[^/?#]+/i)?.[1]?.toLowerCase();
+		const name = (image?.getAttribute('data-content') || cell?.textContent || '').trim().toLowerCase();
+		if (icon && Object.prototype.hasOwnProperty.call(BUILDING_NAMES, icon)) return icon;
+		return Object.entries(BUILDING_NAMES).find(([, names]) => names.includes(name))?.[0] || null;
+	}
+
+	function isCatapultCell(cell) {
+		const image = cell?.querySelector('img');
+		const src = image?.getAttribute('src') || '';
+		const name = (image?.getAttribute('data-content') || cell?.textContent || '').trim().toLowerCase();
+		return /(?:^|\/)(?:unit_)?catapult\.[^/?#]+(?:[?#]|$)/i.test(src) || ['catapult', 'katapult'].includes(name);
+	}
+
 	const SETTINGS_KEY = 'auto-abschickbot:settings';
 	const AUTO_SEND_STORAGE_PREFIX = 'auto-abschickbot:auto-send:';
 	const PROCESSED_STORAGE_PREFIX = 'auto-abschickbot:processed:';
 	const GAME_COMMAND_KEY = 'auto-abschickbot:game-command';
 	const DEFAULTS = { clickBeforeSeconds: 30, dsPageTimeoutSeconds: 5, sendOffsetMs: 50, sendExpired: false, sendCondition: 'unchecked' };
 	const PAGE_LOAD_BUFFER_SECONDS = 5;
+	const MAX_CLOCK_DIFFERENCE_MS = 24 * 60 * 60 * 1000;
+	const EXPIRED_LAUNCH_INTERVAL_MS = 1000;
 
 	const readSettings = () => {
 		try {
@@ -63,8 +103,9 @@
 
 	function formatDuration(milliseconds) {
 		const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
-		const minutes = Math.floor(seconds / 60);
-		return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+		const hours = Math.floor(seconds / 3600);
+		const minutes = Math.floor(seconds % 3600 / 60);
+		return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 	}
 
 	function getLaunchAt(sendAt, settings) {
@@ -106,21 +147,49 @@
 		if ((command.targetId && pageTarget && command.targetId !== String(pageTarget)) ||
 			(command.sourceVillage && pageVillage && command.sourceVillage !== String(pageVillage))) return;
 
+		const style = document.createElement('style');
+		style.textContent = `
+			#auto-abschickbot-game-panel {
+				position: fixed; top: 72px; right: 12px; z-index: 99999;
+				width: min(350px, calc(100vw - 24px)); padding: 14px; box-sizing: border-box;
+				background: #f7f8f6; border: 1px solid #d6ddd4; border-radius: 12px;
+				box-shadow: 0 8px 28px #17251d30; color: #202a23; font: 13px Verdana, sans-serif;
+			}
+			#auto-abschickbot-game-panel .header { display: flex; align-items: center; gap: 10px; }
+			#auto-abschickbot-game-panel .icon { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 9px; background: #e7ece7; color: #286342; font-size: 19px; font-weight: bold; }
+			#auto-abschickbot-game-panel .heading { flex: 1; min-width: 0; }
+			#auto-abschickbot-game-panel .eyebrow { color: #68756c; font-size: 10px; text-transform: uppercase; }
+			#auto-abschickbot-game-panel h3 { margin: 2px 0 0; padding: 0; border: 0; background: none; color: #202a23; font: 700 16px Verdana, sans-serif; }
+			#auto-abschickbot-game-panel .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 20px; background: #dcefe1; color: #17623a; font-size: 11px; font-weight: 700; white-space: nowrap; }
+			#auto-abschickbot-game-panel .dot { width: 7px; height: 7px; border-radius: 50%; background: #178044; }
+			#auto-abschickbot-game-panel .details { display: grid; gap: 9px; margin-top: 12px; }
+			#auto-abschickbot-game-panel .action { overflow-wrap: anywhere; color: #46534a; line-height: 1.4; }
+			#auto-abschickbot-game-panel .timing { padding: 8px 9px; border-left: 3px solid #748575; border-radius: 4px; background: #edf0ec; line-height: 1.4; overflow-wrap: anywhere; }
+			#auto-abschickbot-game-panel .timing:empty { display: none; }
+			#auto-abschickbot-game-panel .note { color: #68756c; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+		`;
+		document.head.appendChild(style);
+
 		const panel = document.createElement('aside');
 		panel.id = 'auto-abschickbot-game-panel';
-		panel.style.cssText = 'position:fixed;top:72px;right:12px;z-index:99999;width:290px;padding:12px;background:#fff;border:2px solid #526b2d;box-shadow:0 2px 8px #0005;font:13px Verdana,sans-serif;color:#222';
-
-		const title = document.createElement('strong');
-		title.textContent = 'DSU-Befehl vorbereitet';
-		const action = document.createElement('div');
-		action.style.marginTop = '6px';
+		panel.setAttribute('aria-label', 'Abschickbot auf der Spielseite');
+		panel.innerHTML = `
+			<header class="header">
+				<span class="icon" aria-hidden="true">↗</span>
+				<div class="heading"><span class="eyebrow">DS Ultimate</span><h3>Abschickbot</h3></div>
+				<span class="badge"><span class="dot"></span>Spielseite</span>
+			</header>
+			<div class="details">
+				<div class="action"></div>
+				<div class="timing" role="status" aria-live="polite"></div>
+				<div class="note"></div>
+			</div>
+		`;
+		const action = panel.querySelector('.action');
 		action.textContent = `Typ: ${command.type} → ${command.action === 'inc' ? 'Angriff' : 'Unterstützung'}`;
-		const timing = document.createElement('div');
-		timing.style.marginTop = '6px';
-		const note = document.createElement('div');
-		note.style.marginTop = '6px';
+		const timing = panel.querySelector('.timing');
+		const note = panel.querySelector('.note');
 		note.textContent = 'Der letzte Versandklick erfolgt automatisch nach Ablauf der Wartezeit.';
-		panel.append(title, action, timing, note);
 		document.body.appendChild(panel);
 
 		const isConfirmPage = new URLSearchParams(location.search).get('try') === 'confirm';
@@ -128,24 +197,56 @@
 			const submit = document.getElementById('troop_confirm_submit');
 			if (!submit) return;
 
+			const selectBuilding = () => {
+				if (!command.buildingTarget) return true;
+				const select = form.querySelector('#place_confirm_catapult_target select[name="building"]');
+				const option = select && [...select.options].find(item => item.value === command.buildingTarget && !item.disabled && !item.parentElement.disabled);
+				if (!select || select.disabled || !option || Number(form.querySelector('input[name="catapult"]')?.value) <= 0 ||
+					!Number.isFinite(Number(form.querySelector('input[name="catapult"]')?.value))) {
+					timing.textContent = `Katapultziel „${command.type}“ nicht verfügbar. Kein automatischer Versand; bitte manuell prüfen.`;
+					console.error('Auto Abschickbot: Katapultziel oder Katapulte auf der Bestätigungsseite nicht verfügbar.', command.buildingTarget);
+					return false;
+				}
+				if (select.value !== option.value) {
+					select.value = option.value;
+					select.dispatchEvent(new Event('change', { bubbles: true }));
+				}
+				if (select.value !== option.value) {
+					timing.textContent = `Katapultziel „${command.type}“ konnte nicht gesetzt werden. Kein automatischer Versand; bitte manuell prüfen.`;
+					console.error('Auto Abschickbot: Katapultziel konnte nicht gesetzt werden.', command.buildingTarget);
+					return false;
+				}
+				return true;
+			};
+			if (!selectBuilding()) return;
+			if (command.buildingTarget) note.textContent += ` Katapultziel: ${command.type}.`;
+
 			const offsetMs = clamp(command.sendOffsetMs, -10000, 10000, DEFAULTS.sendOffsetMs);
+			const localNow = Date.now();
 			let serverNow;
 			try {
 				if (typeof window.Timing?.getCurrentServerTime === 'function') {
-					serverNow = Number(window.Timing.getCurrentServerTime());
+					const rawServerTime = window.Timing.getCurrentServerTime();
+					if ((typeof rawServerTime === 'number' || typeof rawServerTime === 'string') && String(rawServerTime).trim() !== '') {
+						const value = Number(rawServerTime);
+						serverNow = value > 0 && value < 100000000000 ? value * 1000 : value;
+					}
 				}
 			} catch (error) {
 				console.warn('Auto Abschickbot: Serverzeit konnte nicht gelesen werden.', error);
 			}
-			if (!Number.isFinite(serverNow)) {
-				serverNow = Date.now();
-				note.textContent = 'Warnung: Serverzeit nicht verfügbar; lokale Uhr wird verwendet.';
-				console.warn('Auto Abschickbot: Serverzeit nicht verfügbar; lokale Uhr wird verwendet.');
+			if (!Number.isFinite(serverNow) || Math.abs(serverNow - localNow) > MAX_CLOCK_DIFFERENCE_MS) {
+				serverNow = localNow;
+				note.textContent = 'Warnung: Serverzeit ungültig oder nicht verfügbar; lokale Uhr wird verwendet.';
+				console.warn('Auto Abschickbot: Serverzeit ungültig oder nicht verfügbar; lokale Uhr wird verwendet.');
 			}
-			const sendDelay = command.sendAt - serverNow + offsetMs;
+			const expired = command.sendAt <= serverNow;
+			const sendDelay = expired ? 0 : command.sendAt - serverNow + offsetMs;
 			const delay = Math.max(sendDelay, pageTimeoutMs);
 			const deadline = performance.now() + delay;
-			if (pageTimeoutMs > sendDelay) {
+			if (expired) {
+				note.textContent += ' Sendzeit bereits abgelaufen; Versand erfolgt nach dem Seiten-Timeout.';
+			} else if (pageTimeoutMs > sendDelay) {
 				note.textContent += ' Warnung: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.';
 				console.warn('Auto Abschickbot: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.');
 			}
@@ -168,6 +269,7 @@
 					console.error('Auto Abschickbot: Versandbutton nicht verfügbar oder deaktiviert.');
 					return;
 				}
+				if (!selectBuilding()) return;
 				submit.click();
 				timing.textContent = 'Der automatische Versandklick wurde ausgelöst.';
 			};
@@ -191,6 +293,48 @@
 		if (!expectedButton) {
 			timing.textContent = 'Passender Angriffs-/Unterstützungsbutton wurde nicht gefunden.';
 			return;
+		}
+
+		if (typeof command.type === 'string' && command.type.trim().toLowerCase() === 'fake') {
+			const templates = window.TroopTemplates;
+			const template = templates?.current?.fake;
+			const templateField = form.querySelector('#template_id');
+			const unitInputs = [...form.querySelectorAll('input[id^="unit_input_"]')];
+			const expectedUnits = new Map();
+			if (template && Array.isArray(template.use_all)) {
+				for (const input of unitInputs) {
+					const unit = input.id.slice('unit_input_'.length);
+					const amount = Number(template[unit]);
+					const allCount = Number(input.getAttribute('data-all-count'));
+					if (template[unit] == null || !Number.isInteger(amount) ||
+						((amount < 0 || template.use_all.includes(unit)) &&
+							(!input.hasAttribute('data-all-count') || !Number.isInteger(allCount) || allCount < 0))) {
+						expectedUnits.clear();
+						break;
+					}
+					expectedUnits.set(input, template.use_all.includes(unit) ? allCount : amount < 0 ? Math.max(0, allCount + amount) : amount);
+				}
+			}
+			if (!templateField || typeof templates?.useTemplate !== 'function' ||
+				!unitInputs.length || expectedUnits.size !== unitInputs.length ||
+				![...expectedUnits.values()].some(amount => amount > 0)) {
+				timing.textContent = 'Fake-Vorlage nicht verfügbar oder ungültig. Kein automatischer Versand; bitte manuell prüfen.';
+				console.error('Auto Abschickbot: Fake-Vorlage nicht verfügbar oder ungültig.');
+				return;
+			}
+			try {
+				templates.useTemplate('fake');
+			} catch (error) {
+				timing.textContent = 'Fake-Vorlage konnte nicht angewendet werden. Kein automatischer Versand; bitte manuell prüfen.';
+				console.error('Auto Abschickbot: Fake-Vorlage konnte nicht angewendet werden.', error);
+				return;
+			}
+			if (templateField.value !== 'fake' || [...expectedUnits].some(([input, amount]) => Number(input.value) !== amount)) {
+				timing.textContent = 'Fake-Vorlage wurde nicht vollständig gesetzt. Kein automatischer Versand; bitte manuell prüfen.';
+				console.error('Auto Abschickbot: Fake-Vorlage wurde nicht vollständig gesetzt.');
+				return;
+			}
+			note.textContent = 'Fake-Vorlage gesetzt. Der letzte Versandklick erfolgt automatisch nach Ablauf der Wartezeit.';
 		}
 
 		expectedButton.style.outline = '3px solid #526b2d';
@@ -228,6 +372,7 @@
 		let pendingCommand = null;
 		let timer = null;
 		let running = false;
+		let lastExpiredLaunchAt = -Infinity;
 		let planReady = false;
 		let restartRequested = false;
 		let storageError = false;
@@ -303,7 +448,7 @@
 					<input id="auto-abschickbot-timeout" type="number" min="1" max="600" step="1">
 					<label for="auto-abschickbot-offset" title="Wie im Scheduler: positiver Wert verzögert den Klick nach der Sendzeit.">Versatz beim Absenden (ms)</label>
 					<input id="auto-abschickbot-offset" type="number" min="-10000" max="10000" step="1">
-					<label for="auto-abschickbot-expired">Abgelaufene Senden?</label>
+					<label for="auto-abschickbot-expired" title="Abgelaufene Befehle mit mindestens einer Sekunde Abstand öffnen.">Abgelaufene senden?</label>
 					<input id="auto-abschickbot-expired" type="checkbox">
 					<label for="auto-abschickbot-condition">Befehle senden, wenn</label>
 					<select id="auto-abschickbot-condition">
@@ -440,11 +585,12 @@
 			const identity = getRowIdentity(row);
 			const { anchor, icon } = identity || {};
 			const type = (row.cells[6]?.querySelector('[data-content]')?.getAttribute('data-content') || row.cells[6]?.innerText || '').trim();
-			const action = getActionForType(type);
+			const buildingTarget = isCatapultCell(row.cells[5]) ? getBuildingTarget(row.cells[6]) : null;
+			const action = buildingTarget ? 'inc' : getActionForType(type);
 			const sendAt = parseSendTime(row.cells[7]?.innerText || '');
 			if (!anchor || !icon || !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo')) || !Number.isFinite(sendAt)) return null;
 
-			return { ...identity, type, action, sendAt, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(identity.idKey) };
+			return { ...identity, type, action, buildingTarget, sendAt, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(identity.idKey) };
 		};
 
 		const ensureAutoSendColumn = () => {
@@ -524,6 +670,13 @@
 			}
 		};
 
+		const getScheduledLaunchAt = (command, now) => {
+			const launchAt = getLaunchAt(command.sendAt, settings);
+			return command.sendAt <= now
+				? Math.max(launchAt, lastExpiredLaunchAt + EXPIRED_LAUNCH_INTERVAL_MS)
+				: launchAt;
+		};
+
 		const render = message => {
 			stateLabel.textContent = running ? 'Läuft' : 'Gestoppt';
 			stateBadge.dataset.running = String(running);
@@ -545,7 +698,7 @@
 				return;
 			}
 			if (running && queue.length) {
-				const launchAt = getLaunchAt(queue[0].sendAt, settings);
+				const launchAt = getScheduledLaunchAt(queue[0], Date.now());
 				status.textContent = `Nächster Befehl: ${queue[0].type}, Sendzeit ${new Date(queue[0].sendAt).toLocaleTimeString('de-DE')}. Öffnen in ${formatDuration(launchAt - Date.now())}.`;
 			} else if (running) {
 				status.textContent = 'Läuft. Keine weiteren zukünftigen Befehle im sichtbaren Plan.';
@@ -558,6 +711,7 @@
 				'auto-abschickbot': JSON.stringify({
 					type: command.type,
 					action: command.action,
+					buildingTarget: command.buildingTarget,
 					targetId: url.searchParams.get('target'),
 					sourceVillage: url.searchParams.get('village'),
 					sendAt: command.sendAt,
@@ -597,6 +751,7 @@
 			}
 			notifyDsuSendButton(command);
 			ensureAutoSendColumn();
+			if (command.sendAt <= Date.now()) lastExpiredLaunchAt = Date.now();
 			queue.shift();
 			pendingCommand = null;
 			scheduleNext(`Spielseite für „${command.type}“ geöffnet. Der letzte Klick ist automatisch geplant.`);
@@ -615,10 +770,15 @@
 				scheduleNext(`Befehl „${command.type}“ übersprungen: Auto Send erfüllt die gewählte Bedingung nicht mehr.`);
 				return false;
 			}
-			if (Date.now() >= command.sendAt && !settings.sendExpired) {
+			if (command.sendAt <= Date.now() && !settings.sendExpired) {
 				if (queue[0]?.idKey === command.idKey) queue.shift();
 				pendingCommand = null;
-				scheduleNext(`Befehl „${command.type}“ übersprungen: Sendtime inzwischen abgelaufen.`);
+				scheduleNext(`Befehl „${command.type}“ übersprungen: Sendtime abgelaufen.`);
+				return false;
+			}
+			if (command.sendAt <= Date.now() && Date.now() < lastExpiredLaunchAt + EXPIRED_LAUNCH_INTERVAL_MS) {
+				pendingCommand = null;
+				scheduleNext();
 				return false;
 			}
 			const gameWindow = window.open(getGameUrl(command), '_blank');
@@ -637,11 +797,6 @@
 				scheduleNext(`Befehl „${command.type}“ übersprungen: Auto Send erfüllt die gewählte Bedingung nicht mehr.`);
 				return;
 			}
-			if (Date.now() >= command.sendAt && !settings.sendExpired) {
-				queue.shift();
-				scheduleNext(`Befehl „${command.type}“ übersprungen: Sendtime ist erreicht/abgelaufen.`);
-				return;
-			}
 			openGamePage(command);
 		};
 
@@ -652,22 +807,26 @@
 				return;
 			}
 
-			while (queue.length && ((queue[0].sendAt <= Date.now() && !settings.sendExpired) || isProcessed(queue[0].attackId))) {
-				const missed = queue.shift();
-				message = `Befehl „${missed.type}“ übersprungen: Sendtime abgelaufen oder bereits vorbereitet.`;
-			}
+			const now = Date.now();
+			const expiredCount = settings.sendExpired ? 0 : queue.filter(command => command.sendAt <= now).length;
+			queue = queue.filter(command =>
+				(settings.sendExpired || command.sendAt > now) && !isProcessed(command.attackId)
+			);
 			if (storageError) return;
+			if (expiredCount) message = `${expiredCount} abgelaufene Befehle übersprungen; „Abgelaufene senden?“ ist ausgeschaltet.`;
 
 			if (!queue.length) {
 				render(message || 'Läuft. Keine weiteren zukünftigen Befehle im sichtbaren Plan.');
 				return;
 			}
 
+			queue.sort((a, b) => getScheduledLaunchAt(a, now) - getScheduledLaunchAt(b, now) || a.sendAt - b.sendAt);
 			render(message);
-			const launchAt = getLaunchAt(queue[0].sendAt, settings);
+			const launchAt = getScheduledLaunchAt(queue[0], now);
 			const delay = Math.max(0, launchAt - Date.now());
 			timer = setTimeout(() => {
-				if (Date.now() < getLaunchAt(queue[0].sendAt, settings)) {
+				if ((!settings.sendExpired && queue[0].sendAt <= Date.now()) ||
+					Date.now() < getScheduledLaunchAt(queue[0], Date.now())) {
 					scheduleNext();
 					return;
 				}
@@ -685,14 +844,13 @@
 			}
 			restartRequested = false;
 
-			const now = Date.now();
 			installAutoSendColumn();
 			const rows = getRows();
 			const commands = rows.map(readCommand).filter(Boolean);
 			const shouldAutoSend = settings.sendCondition === 'checked';
 			const matchingCommands = commands.filter(command => command.autoSend === shouldAutoSend);
-			const expiredCommands = matchingCommands.filter(command => command.sendAt <= now);
-			const eligibleCommands = matchingCommands.filter(command => command.sendAt > now || settings.sendExpired);
+			const now = Date.now();
+			const eligibleCommands = matchingCommands.filter(command => settings.sendExpired || command.sendAt > now);
 			const unmappedTypes = [...new Set(eligibleCommands.filter(command => !command.action).map(command => command.type))];
 			const missingIds = eligibleCommands.filter(command => command.action && !command.attackId);
 			queue = eligibleCommands
@@ -706,8 +864,8 @@
 					message = `Keine Befehle erkannt (${rows.length} Planzeilen geprüft). Prüfe Sendbutton und Sendtime.`;
 				} else if (!matchingCommands.length) {
 					message = `${commands.length} Befehle erkannt; keiner erfüllt Auto Send = ${settings.sendCondition}.`;
-				} else if (expiredCommands.length && !settings.sendExpired && expiredCommands.length === matchingCommands.length) {
-					message = `${expiredCommands.length} passende Befehle sind abgelaufen. „Abgelaufene Senden?“ ist ausgeschaltet.`;
+				} else if (!eligibleCommands.length && !settings.sendExpired) {
+					message = `${matchingCommands.length} passende Befehle sind abgelaufen. „Abgelaufene senden?“ ist ausgeschaltet.`;
 				} else if (unmappedTypes.length) {
 					message = `Typ-Mapping fehlt für passende Befehle: ${unmappedTypes.join(', ')}.`;
 				} else if (missingIds.length) {
@@ -805,7 +963,15 @@
 		beforeInput.addEventListener('change', saveTimingSettings);
 		timeoutInput.addEventListener('change', saveTimingSettings);
 		offsetInput.addEventListener('change', saveTimingSettings);
-		expiredInput.addEventListener('change', saveSettings);
+		expiredInput.addEventListener('change', () => {
+			saveSettings();
+			if (running) {
+				clearTimeout(timer);
+				pendingCommand = null;
+				running = false;
+				start(true);
+			}
+		});
 		conditionSelect.addEventListener('change', saveSettings);
 		setInterval(() => render(), 1000);
 		render('Warte auf die geladenen Planzeilen.');
@@ -819,7 +985,7 @@
 		}, 250);
 	}
 
-	if (location.hostname.endsWith('.die-staemme.de')) {
+	if (location.hostname.endsWith('.die-staemme.de') || location.hostname.endsWith('.tribalwars.net')) {
 		runGamePageHelper();
 	} else if (location.hostname === 'ds-ultimate.de') {
 		runPlanner();
