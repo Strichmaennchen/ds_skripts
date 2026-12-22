@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.13
+// @version      3.6.14
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -319,7 +319,6 @@
                 clearInterval(interval);
                 const inv = RelicSystem.Inventory;
                 initResourceFactor();
-
                 const pageSize = CONFIG.columns * CONFIG.rows;
                 inv.relics_per_page = pageSize;
 
@@ -408,7 +407,7 @@
 
     // --- 4. Ressourcenfaktor in allen Reliquien-Detailansichten ---
     function initResourceFactor() {
-        if (typeof RelicSystem === 'undefined' || typeof RelicSystem.getRelicDetailsDiv !== 'function') return;
+        if (typeof RelicSystem === 'undefined' || typeof RelicSystem.getRelicDetailsDiv !== 'function') return false;
 
         if (!document.getElementById('reliquiensrtipz-resource-factor-style')) {
             const style = document.createElement('style');
@@ -424,29 +423,50 @@
             document.head.appendChild(style);
         }
 
-        if (RelicSystem.getRelicDetailsDiv.reliquiensrtipzWrapped) return;
+        if (RelicSystem.getRelicDetailsDiv.reliquiensrtipzWrapped) return true;
 
         const originalGetRelicDetailsDiv = RelicSystem.getRelicDetailsDiv;
         const getRelicDetailsDivWithFactor = function (relic, ...args) {
             const html = originalGetRelicDetailsDiv.call(this, relic, ...args);
+            if (typeof html !== 'string') {
+                console.warn('UI: Reliquien: Detailansicht konnte nicht um den Ressourcenfaktor ergänzt werden.');
+                return html;
+            }
             const template = document.createElement('template');
             template.innerHTML = html;
 
-            const discoveredBy = template.content.querySelector('.discovered_by');
-            if (discoveredBy && !discoveredBy.querySelector('.reliquiensrtipz-resource-factor')) {
-                const factor = document.createElement('span');
+            const details = template.content.querySelector('.relic-details');
+            if (!details) {
+                console.warn('UI: Reliquien: Detailansicht für den Ressourcenfaktor nicht gefunden.');
+                return html;
+            }
+            if (!details.querySelector('.reliquiensrtipz-resource-factor')) {
+                const factor = document.createElement('div');
                 factor.className = 'reliquiensrtipz-resource-factor';
                 const value = document.createElement('span');
                 value.className = 'reliquiensrtipz-resource-factor-value';
                 value.textContent = calculateResourceFactor(relic).toLocaleString('de-DE', { maximumFractionDigits: 2 });
                 factor.append('Ressourcenfaktor: ', value);
-                discoveredBy.append(document.createElement('br'), factor);
+
+                if (details.tagName === 'TABLE' || details.tagName === 'TBODY') {
+                    const body = details.tagName === 'TABLE' ? (details.tBodies[0] || details.createTBody()) : details;
+                    const row = body.insertRow(0);
+                    const cell = row.insertCell();
+                    cell.colSpan = Math.max(1, [...(body.rows[1]?.cells || [])].reduce((count, item) => count + item.colSpan, 0));
+                    cell.appendChild(factor);
+                } else if (details.tagName === 'TR') {
+                    const cell = details.insertCell(0);
+                    cell.appendChild(factor);
+                } else {
+                    details.prepend(factor);
+                }
             }
 
             return template.innerHTML;
         };
         getRelicDetailsDivWithFactor.reliquiensrtipzWrapped = true;
         RelicSystem.getRelicDetailsDiv = getRelicDetailsDivWithFactor;
+        return true;
     }
 
     // --- 5. Hover Details Tooltip ---
@@ -479,6 +499,7 @@
             const img = tile.querySelector('img[data-id]');
             if (!img) return;
 
+            if (!initResourceFactor()) return;
             const relic = RelicSystem?.getRelicById?.(img.dataset.id);
             if (!relic || typeof RelicSystem.getRelicDetailsDiv !== 'function') return;
 
@@ -552,5 +573,7 @@
     initDiscoveredByToggle();
     initDockedPanels();
     initRelicGrid();
+    initResourceFactor();
+    setInterval(initResourceFactor, 1000);
     initHoverDetails();
 })();
