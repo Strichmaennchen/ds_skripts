@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.22
+// @version      1.0.23
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -109,6 +109,11 @@
 		return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 	}
 
+	function formatSeconds(milliseconds) {
+		const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+		return `${seconds} ${seconds === 1 ? 'Sekunde' : 'Sekunden'}`;
+	}
+
 	function getLaunchAt(sendAt, settings) {
 		const leadSeconds = Math.max(
 			settings.clickBeforeSeconds,
@@ -138,12 +143,12 @@
 			const message = document.createElement('div');
 			message.setAttribute('role', 'status');
 			message.style.cssText = 'position:fixed;top:72px;right:12px;z-index:99999;max-width:350px;padding:14px;background:#f7f8f6;border:1px solid #d6ddd4;border-radius:12px;color:#202a23;font:13px Verdana,sans-serif;';
-			message.textContent = 'Versandklick wurde ausgelöst. Der Tab wird in 3 Sekunden geschlossen; der Versand wurde nicht automatisch überprüft.';
+			message.textContent = 'Versandklick ausgelöst, Versand nicht geprüft. Tab schließt in 3 Sekunden.';
 			document.body.appendChild(message);
 			setTimeout(() => {
 				window.close();
 				setTimeout(() => {
-					message.textContent = 'Der Tab konnte nicht automatisch geschlossen werden. Bitte Versand prüfen und den Tab manuell schließen.';
+					message.textContent = 'Tab konnte nicht geschlossen werden. Versand prüfen und Tab manuell schließen.';
 				}, 250);
 			}, CLOSE_TAB_DELAY_MS);
 			return;
@@ -206,7 +211,7 @@
 		action.textContent = `Typ: ${command.type} → ${command.action === 'inc' ? 'Angriff' : 'Unterstützung'}`;
 		const timing = panel.querySelector('.timing');
 		const note = panel.querySelector('.note');
-		note.textContent = 'Der letzte Versandklick erfolgt automatisch nach Ablauf der Wartezeit.';
+		note.textContent = 'Versandklick erfolgt automatisch nach der Wartezeit.';
 		document.body.appendChild(panel);
 
 		const isConfirmPage = new URLSearchParams(location.search).get('try') === 'confirm';
@@ -220,7 +225,7 @@
 				const option = select && [...select.options].find(item => item.value === command.buildingTarget && !item.disabled && !item.parentElement.disabled);
 				if (!select || select.disabled || !option || Number(form.querySelector('input[name="catapult"]')?.value) <= 0 ||
 					!Number.isFinite(Number(form.querySelector('input[name="catapult"]')?.value))) {
-					timing.textContent = `Katapultziel „${command.type}“ nicht verfügbar. Kein automatischer Versand; bitte manuell prüfen.`;
+					timing.textContent = `Katapultziel „${command.type}“ oder Katapulte nicht verfügbar. Kein automatischer Versand; bitte prüfen.`;
 					console.error('Auto Abschickbot: Katapultziel oder Katapulte auf der Bestätigungsseite nicht verfügbar.', command.buildingTarget);
 					return false;
 				}
@@ -229,7 +234,7 @@
 					select.dispatchEvent(new Event('change', { bubbles: true }));
 				}
 				if (select.value !== option.value) {
-					timing.textContent = `Katapultziel „${command.type}“ konnte nicht gesetzt werden. Kein automatischer Versand; bitte manuell prüfen.`;
+					timing.textContent = `Katapultziel „${command.type}“ konnte nicht gesetzt werden. Kein automatischer Versand; bitte prüfen.`;
 					console.error('Auto Abschickbot: Katapultziel konnte nicht gesetzt werden.', command.buildingTarget);
 					return false;
 				}
@@ -254,7 +259,7 @@
 			}
 			if (!Number.isFinite(serverNow) || Math.abs(serverNow - localNow) > MAX_CLOCK_DIFFERENCE_MS) {
 				serverNow = localNow;
-				note.textContent = 'Warnung: Serverzeit ungültig oder nicht verfügbar; lokale Uhr wird verwendet.';
+				note.textContent = 'Warnung: Serverzeit ungültig oder nicht verfügbar. Lokale Uhr wird verwendet.';
 				console.warn('Auto Abschickbot: Serverzeit ungültig oder nicht verfügbar; lokale Uhr wird verwendet.');
 			}
 			const expired = command.sendAt <= serverNow;
@@ -262,22 +267,22 @@
 			const delay = Math.max(sendDelay, pageTimeoutMs);
 			const deadline = performance.now() + delay;
 			if (expired) {
-				note.textContent += ' Sendzeit bereits abgelaufen; Versand erfolgt nach dem Seiten-Timeout.';
+				note.textContent += ' Sendzeit abgelaufen; Versand nach dem Seiten-Timeout.';
 			} else if (pageTimeoutMs > sendDelay) {
-				note.textContent += ' Warnung: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.';
+				note.textContent += ' Warnung: Sendzeit wegen Seiten-Timeout nicht erreichbar.';
 				console.warn('Auto Abschickbot: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.');
 			}
 			let finished = false;
 			let sendAttempted = false;
 			let sendTimer;
 			const countdownTimer = setInterval(() => {
-				timing.textContent = `Abschicken in ${formatDuration(deadline - performance.now())}.`;
+				timing.textContent = `Abschicken in ${formatSeconds(deadline - performance.now())}.`;
 			}, 250);
 			const finishCommand = () => {
 				try {
 					sessionStorage.setItem(GAME_COMMAND_KEY, JSON.stringify({ sendAttempted: true }));
 				} catch (error) {
-					timing.textContent = 'Spielbefehl konnte nicht abgeschlossen werden. Kein automatischer Versand; bitte manuell prüfen.';
+					timing.textContent = 'Befehlsstatus konnte nicht gespeichert werden. Kein automatischer Versand; bitte prüfen.';
 					console.error('Auto Abschickbot: Spielbefehl konnte nicht abgeschlossen werden.', error);
 					return false;
 				}
@@ -285,9 +290,9 @@
 				finished = true;
 				clearTimeout(sendTimer);
 				clearInterval(countdownTimer);
-				timing.textContent = 'Versandklick wird ausgelöst. Nach dem Seitenwechsel wird der Tab geschlossen.';
+				timing.textContent = 'Versandklick wird ausgelöst. Tab schließt nach dem Seitenwechsel.';
 				setTimeout(() => {
-					timing.textContent = 'Kein Seitenwechsel nach dem Versandklick. Bitte Versand und mögliche Fehlermeldungen prüfen.';
+					timing.textContent = 'Kein Seitenwechsel. Versand und Fehlermeldungen prüfen.';
 				}, CLOSE_TAB_DELAY_MS);
 				return true;
 			};
@@ -301,7 +306,7 @@
 				if (!submit.isConnected || submit.disabled) {
 					finished = true;
 					clearInterval(countdownTimer);
-					timing.textContent = 'Versandbutton nicht verfügbar oder deaktiviert. Bitte manuell prüfen.';
+					timing.textContent = 'Versandbutton fehlt oder ist deaktiviert. Bitte prüfen.';
 					console.error('Auto Abschickbot: Versandbutton nicht verfügbar oder deaktiviert.');
 					return;
 				}
@@ -331,7 +336,7 @@
 					}
 				}
 			}, true);
-			timing.textContent = `Abschicken in ${formatDuration(delay)}.`;
+			timing.textContent = `Abschicken in ${formatSeconds(delay)}.`;
 			sendTimer = setTimeout(sendWhenReady, Math.min(delay, 2147483647));
 			return;
 		}
@@ -347,7 +352,7 @@
 				for (const input of unitInputs) {
 					const unit = input.id.slice('unit_input_'.length);
 					if (template[unit] == null) {
-						if (input.value.trim() && Number(input.value) !== 0) return 'Nicht in der Fake-Vorlage enthaltene Truppen sind eingetragen.';
+						if (input.value.trim() && Number(input.value) !== 0) return 'Zusätzliche Truppen außerhalb der Fake-Vorlage eingetragen.';
 						continue;
 					}
 					const amount = Number(template[unit]);
@@ -355,7 +360,7 @@
 					if (!Number.isInteger(amount) ||
 						((amount < 0 || template.use_all.includes(unit)) &&
 							(!input.hasAttribute('data-all-count') || !Number.isInteger(allCount) || allCount < 0))) {
-						return 'Fake-Vorlage enthält ungültige Truppenwerte.';
+						return 'Ungültige Truppenwerte in der Fake-Vorlage.';
 					}
 					expectedUnits.set(input, template.use_all.includes(unit) ? allCount : amount < 0 ? Math.max(0, allCount + amount) : amount);
 				}
@@ -363,22 +368,22 @@
 			if (!templateField || typeof templates?.useTemplate !== 'function' ||
 				!unitInputs.length || !expectedUnits.size ||
 				![...expectedUnits.values()].some(amount => amount > 0)) {
-				return 'Fake-Vorlage oder passende Truppen noch nicht verfügbar.';
+				return 'Fake-Vorlage oder Truppen noch nicht verfügbar.';
 			}
 			try {
 				templates.useTemplate('fake');
 			} catch (error) {
-				return `Fake-Vorlage konnte nicht angewendet werden: ${error instanceof Error ? error.message : String(error)}.`;
+				return `Fake-Vorlage nicht anwendbar: ${error instanceof Error ? error.message : String(error)}.`;
 			}
 			if (templateField.value !== 'fake' || [...expectedUnits].some(([input, amount]) => Number(input.value) !== amount)) {
-				return 'Fake-Vorlage wurde nicht vollständig gesetzt.';
+				return 'Fake-Vorlage unvollständig gesetzt.';
 			}
 			return null;
 		};
 
 		const pageReadyAt = performance.now() + pageTimeoutMs;
 		if (Date.now() + 2 * pageTimeoutMs > command.sendAt) {
-			note.textContent = 'Warnung: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.';
+			note.textContent = 'Warnung: Zu wenig Zeit für beide Seiten-Timeouts.';
 			console.warn('Auto Abschickbot: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.');
 		}
 		let lastFakeError = null;
@@ -388,27 +393,28 @@
 			if (fakeError) {
 				if (fakeError !== lastFakeError) console.warn(`Auto Abschickbot: ${fakeError}`);
 				lastFakeError = fakeError;
-				const lateWarning = Date.now() + pageTimeoutMs > command.sendAt ? ' Die Sendzeit kann möglicherweise nicht mehr eingehalten werden.' : '';
-				timing.textContent = `${fakeError} Neuer Versuch; kein automatischer Versand ohne gültige Fake-Vorlage.${lateWarning}`;
+				const timeoutStatus = remaining > 0 ? ` Timeout: noch ${formatSeconds(remaining)}.` : '';
+				const lateWarning = Date.now() + pageTimeoutMs > command.sendAt ? ' Sendzeit möglicherweise nicht erreichbar.' : '';
+				timing.textContent = `${fakeError} Neuer Versuch; kein Versand ohne gültige Vorlage.${timeoutStatus}${lateWarning}`;
 				setTimeout(advanceToConfirmation, 250);
 				return;
 			}
 			lastFakeError = null;
 			if (remaining > 0) {
-				timing.textContent = `DS-Seite wird noch ${formatDuration(remaining)} stabilisiert. Öffnung der Bestätigungsseite wartet bis zum Ablauf des Timeout. Sendzeit: ${new Date(command.sendAt).toLocaleString('de-DE')}.`;
+				timing.textContent = `Seiten-Timeout: noch ${formatSeconds(remaining)}. Sendzeit: ${new Date(command.sendAt).toLocaleString('de-DE')}.`;
 				setTimeout(advanceToConfirmation, Math.min(remaining, 250));
 				return;
 			}
 
 			const expectedButton = document.getElementById(command.action === 'inc' ? 'target_attack' : 'target_support');
 			if (!expectedButton || expectedButton.disabled) {
-				timing.textContent = 'Spielbutton wird noch geladen. Neuer Versuch nach dem Seiten-Timeout.';
+				timing.textContent = 'Spielbutton fehlt oder ist deaktiviert. Neuer Versuch läuft.';
 				setTimeout(advanceToConfirmation, 250);
 				return;
 			}
 			expectedButton.style.outline = '3px solid #526b2d';
 			expectedButton.style.outlineOffset = '2px';
-			timing.textContent = 'Seiten-Timeout abgelaufen. Öffne die Bestätigungsseite.';
+			timing.textContent = 'Timeout abgelaufen. Bestätigungsseite wird geöffnet.';
 			expectedButton.click();
 		};
 		advanceToConfirmation();
