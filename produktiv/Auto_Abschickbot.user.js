@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Auto Abschickbot (Vorbereitung)
 // @namespace    auto-abschickbot
-// @version      1.0.7
+// @version      1.0.15
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
-// @description  Plant DSU-Befehle bis zur finalen manuellen Spielbestätigung.
+// @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
 // @match        https://*.die-staemme.de/game.php*
 // @run-at       document-end
@@ -15,28 +15,39 @@
 (() => {
 	'use strict';
 
-	const TYPE_ACTION_MAP = {
-		attack: 'inc',
-		conquest: 'inc',
-		fake: 'inc',
-		wallbreaker: 'inc',
-		support: 'ut',
-		'long-term support (lts)': 'ut',
-		'fast support': 'ut',
-		'fake support': 'ut'
-	};
+	const TYPE_ACTION_MAP = [
+		[['attack', 'angriff', 'offensiv'], 'inc'],
+		[['conquest', 'eroberung'], 'inc'],
+		[['fake'], 'inc'],
+		[['wallbreaker', 'wallbrecher', 'mauerbrecher'], 'inc'],
+		[['blue dot', 'blauer punkt'], 'inc'],
+		[['green dot', 'grüner punkt'], 'inc'],
+		[['red dot', 'roter punkt'], 'inc'],
+		[['support', 'unterstützung'], 'ut'],
+		[['long-term support (lts)', 'stand unterstützung'], 'ut'],
+		[['fast support', 'schnelle unterstützung'], 'ut'],
+		[['fake support', 'fake unterstützung'], 'ut']
+	];
+
+	function getActionForType(type) {
+		const typeKey = type.trim().toLowerCase();
+		return TYPE_ACTION_MAP.find(([names]) => names.includes(typeKey))?.[1] ?? null;
+	}
 
 	const SETTINGS_KEY = 'auto-abschickbot:settings';
 	const AUTO_SEND_STORAGE_PREFIX = 'auto-abschickbot:auto-send:';
+	const PROCESSED_STORAGE_PREFIX = 'auto-abschickbot:processed:';
 	const GAME_COMMAND_KEY = 'auto-abschickbot:game-command';
-	const DEFAULTS = { clickBeforeSeconds: 30, dsPageTimeoutSeconds: 5, sendExpired: false, sendCondition: 'unchecked' };
+	const DEFAULTS = { clickBeforeSeconds: 30, dsPageTimeoutSeconds: 5, sendOffsetMs: 50, sendExpired: false, sendCondition: 'unchecked' };
+	const PAGE_LOAD_BUFFER_SECONDS = 5;
 
 	const readSettings = () => {
 		try {
 			const value = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
 			return {
 				clickBeforeSeconds: clamp(value.clickBeforeSeconds, 0, 3600, DEFAULTS.clickBeforeSeconds),
-				dsPageTimeoutSeconds: clamp(value.dsPageTimeoutSeconds, 0, 600, DEFAULTS.dsPageTimeoutSeconds),
+				dsPageTimeoutSeconds: clamp(value.dsPageTimeoutSeconds, 1, 600, DEFAULTS.dsPageTimeoutSeconds),
+				sendOffsetMs: clamp(value.sendOffsetMs, -10000, 10000, DEFAULTS.sendOffsetMs),
 				sendExpired: value.sendExpired === true,
 				sendCondition: value.sendCondition === 'checked' ? 'checked' : 'unchecked'
 			};
@@ -56,6 +67,14 @@
 		return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 	}
 
+	function getLaunchAt(sendAt, settings) {
+		const leadSeconds = Math.max(
+			settings.clickBeforeSeconds,
+			2 * settings.dsPageTimeoutSeconds + PAGE_LOAD_BUFFER_SECONDS + Math.max(0, -settings.sendOffsetMs / 1000)
+		);
+		return sendAt - leadSeconds * 1000;
+	}
+
 	function runGamePageHelper() {
 		let command;
 		try {
@@ -73,6 +92,11 @@
 		}
 
 		if (!command || !Number.isFinite(command.sendAt) || !['inc', 'ut'].includes(command.action)) return;
+		if (!Number.isFinite(command.dsPageTimeoutSeconds)) {
+			console.error('Auto Abschickbot: Ungültiger DS-Seiten-Timeout im Spielbefehl.');
+			return;
+		}
+		const pageTimeoutMs = Math.max(1, command.dsPageTimeoutSeconds) * 1000;
 		const form = document.getElementById('command-data-form');
 		if (!form) return;
 
@@ -95,7 +119,7 @@
 		timing.style.marginTop = '6px';
 		const note = document.createElement('div');
 		note.style.marginTop = '6px';
-			note.textContent = 'Der letzte Versandklick bleibt manuell.';
+		note.textContent = 'Der letzte Versandklick erfolgt automatisch nach Ablauf der Wartezeit.';
 		panel.append(title, action, timing, note);
 		document.body.appendChild(panel);
 
@@ -104,29 +128,62 @@
 			const submit = document.getElementById('troop_confirm_submit');
 			if (!submit) return;
 
-			const submitWasDisabled = submit.disabled;
-			const releaseAt = Math.max(command.sendAt, Date.now() + command.dsPageTimeoutSeconds * 1000);
-			const updateCountdown = () => {
-				const remaining = releaseAt - Date.now();
+			const offsetMs = clamp(command.sendOffsetMs, -10000, 10000, DEFAULTS.sendOffsetMs);
+			let serverNow;
+			try {
+				if (typeof window.Timing?.getCurrentServerTime === 'function') {
+					serverNow = Number(window.Timing.getCurrentServerTime());
+				}
+			} catch (error) {
+				console.warn('Auto Abschickbot: Serverzeit konnte nicht gelesen werden.', error);
+			}
+			if (!Number.isFinite(serverNow)) {
+				serverNow = Date.now();
+				note.textContent = 'Warnung: Serverzeit nicht verfügbar; lokale Uhr wird verwendet.';
+				console.warn('Auto Abschickbot: Serverzeit nicht verfügbar; lokale Uhr wird verwendet.');
+			}
+			const sendDelay = command.sendAt - serverNow + offsetMs;
+			const delay = Math.max(sendDelay, pageTimeoutMs);
+			const deadline = performance.now() + delay;
+			if (pageTimeoutMs > sendDelay) {
+				note.textContent += ' Warnung: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.';
+				console.warn('Auto Abschickbot: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.');
+			}
+			let finished = false;
+			let sendTimer;
+			const countdownTimer = setInterval(() => {
+				timing.textContent = `Abschicken in ${formatDuration(deadline - performance.now())}.`;
+			}, 250);
+			const sendWhenReady = () => {
+				if (finished) return;
+				const remaining = deadline - performance.now();
 				if (remaining > 0) {
-					submit.disabled = true;
-					timing.textContent = `Finale Bestätigung in ${formatDuration(remaining)}.`;
+					sendTimer = setTimeout(sendWhenReady, Math.min(remaining, 2147483647));
 					return;
 				}
-
-				submit.disabled = submitWasDisabled;
-				timing.textContent = 'Du kannst jetzt manuell absenden.';
+				finished = true;
 				clearInterval(countdownTimer);
+				if (!submit.isConnected || submit.disabled) {
+					timing.textContent = 'Versandbutton nicht verfügbar oder deaktiviert. Bitte manuell prüfen.';
+					console.error('Auto Abschickbot: Versandbutton nicht verfügbar oder deaktiviert.');
+					return;
+				}
+				submit.click();
+				timing.textContent = 'Der automatische Versandklick wurde ausgelöst.';
 			};
-			const countdownTimer = setInterval(updateCountdown, 250);
 			form.addEventListener('submit', event => {
-				if (Date.now() < releaseAt) {
+				if (performance.now() < deadline) {
 					event.preventDefault();
 					event.stopImmediatePropagation();
-					updateCountdown();
+				} else if (!finished) {
+					finished = true;
+					clearTimeout(sendTimer);
+					clearInterval(countdownTimer);
+					timing.textContent = 'Manueller Versand ausgelöst; automatischer Klick abgebrochen.';
 				}
 			}, true);
-			updateCountdown();
+			timing.textContent = `Abschicken in ${formatDuration(delay)}.`;
+			sendTimer = setTimeout(sendWhenReady, Math.min(delay, 2147483647));
 			return;
 		}
 
@@ -138,22 +195,25 @@
 
 		expectedButton.style.outline = '3px solid #526b2d';
 		expectedButton.style.outlineOffset = '2px';
-		const advanceAt = command.sendAt > Date.now()
-			? Math.max(Date.now(), command.sendAt - command.dsPageTimeoutSeconds * 1000)
-			: Date.now();
+		const pageReadyAt = Date.now() + pageTimeoutMs;
+		if (pageReadyAt + pageTimeoutMs > command.sendAt) {
+			note.textContent = 'Warnung: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.';
+			console.warn('Auto Abschickbot: Für beide Seiten-Wartezeiten reicht die Zeit bis zur Sendzeit nicht mehr aus.');
+		}
 		const advanceToConfirmation = () => {
-			const remaining = advanceAt - Date.now();
+			const remaining = pageReadyAt - Date.now();
 			if (remaining > 0) {
-				timing.textContent = `Bestätigungsseite wird in ${formatDuration(remaining)} geöffnet. Sendzeit: ${new Date(command.sendAt).toLocaleString('de-DE')}.`;
+				timing.textContent = `DS-Seite wird noch ${formatDuration(remaining)} stabilisiert. Öffnung der Bestätigungsseite wartet bis zum Ablauf des Timeout. Sendzeit: ${new Date(command.sendAt).toLocaleString('de-DE')}.`;
 				setTimeout(advanceToConfirmation, Math.min(remaining, 250));
 				return;
 			}
 
 			if (!expectedButton.isConnected || expectedButton.disabled) {
-				timing.textContent = 'Spielbutton nicht verfügbar. Bitte den passenden Typ manuell wählen.';
+				timing.textContent = 'Spielbutton wird noch geladen. Neuer Versuch nach dem Seiten-Timeout.';
+				setTimeout(advanceToConfirmation, 250);
 				return;
 			}
-			timing.textContent = 'Öffne die Bestätigungsseite. Der letzte Versandklick bleibt manuell.';
+			timing.textContent = 'Seiten-Timeout abgelaufen. Öffne die Bestätigungsseite.';
 			expectedButton.click();
 		};
 		advanceToConfirmation();
@@ -164,14 +224,14 @@
 
 		const settings = readSettings();
 		const plannerId = location.pathname.match(/attackPlanner\/(\d+)/)?.[1] || location.pathname;
-		const launchedIds = new Set();
 		let queue = [];
 		let pendingCommand = null;
 		let timer = null;
 		let running = false;
-		let lastLaunchAt = 0;
 		let planReady = false;
 		let restartRequested = false;
+		let storageError = false;
+		let notifyingDsu = false;
 
 		const style = document.createElement('style');
 		style.textContent = `
@@ -209,10 +269,14 @@
 			#auto-abschickbot-panel #auto-abschickbot-start { border-color: #286342; background: #286342; color: #fff; }
 			#auto-abschickbot-panel #auto-abschickbot-start:hover:not(:disabled) { background: #1d5034; }
 			#auto-abschickbot-panel #auto-abschickbot-restart { border-color: #9caa9e; }
+			#auto-abschickbot-panel #auto-abschickbot-reset { border-color: #a57a43; }
 			#auto-abschickbot-panel #auto-abschickbot-open-now { grid-column: span 2; border-color: #286342; }
 			#auto-abschickbot-open-now[hidden] { display: none !important; }
 			#data1 th[data-auto-send-header], #data1 td[data-auto-send-cell] { min-width: 82px; width: 82px; text-align: center; }
 			#data1 td[data-auto-send-cell] input { width: 16px; height: 16px; cursor: pointer; accent-color: #286342; }
+			#data1 td[data-auto-send-cell] .auto-send-status { display: inline-block; margin-left: 8px; font-size: 16px; font-weight: bold; }
+			#data1 td[data-auto-send-cell] .auto-send-status[data-sent="true"] { color: #178044; }
+			#data1 td[data-auto-send-cell] .auto-send-status[data-sent="false"] { color: #c62828; }
 			#auto-abschickbot-panel.is-collapsed { width: 50px; padding: 0; border: 0; background: transparent; box-shadow: none; }
 			#auto-abschickbot-panel.is-collapsed .header { display: block; }
 			#auto-abschickbot-panel.is-collapsed .heading,
@@ -233,10 +297,12 @@
 			<div id="auto-abschickbot-body">
 				<div id="auto-abschickbot-status" role="status" aria-live="polite"></div>
 				<div class="settings">
-					<label for="auto-abschickbot-before">Sekunden vor Sendtime klicken</label>
+					<label for="auto-abschickbot-before" title="Bei Bedarf früher: zweimal DS-Timeout plus 5 Sekunden Ladepuffer.">Sekunden vor Sendtime öffnen</label>
 					<input id="auto-abschickbot-before" type="number" min="0" max="3600" step="1">
 					<label for="auto-abschickbot-timeout">Timeout auf DS-Seite (Sekunden)</label>
-					<input id="auto-abschickbot-timeout" type="number" min="0" max="600" step="1">
+					<input id="auto-abschickbot-timeout" type="number" min="1" max="600" step="1">
+					<label for="auto-abschickbot-offset" title="Wie im Scheduler: positiver Wert verzögert den Klick nach der Sendzeit.">Versatz beim Absenden (ms)</label>
+					<input id="auto-abschickbot-offset" type="number" min="-10000" max="10000" step="1">
 					<label for="auto-abschickbot-expired">Abgelaufene Senden?</label>
 					<input id="auto-abschickbot-expired" type="checkbox">
 					<label for="auto-abschickbot-condition">Befehle senden, wenn</label>
@@ -249,6 +315,7 @@
 					<button id="auto-abschickbot-start" type="button"><i class="fas fa-play"></i><span>Start</span></button>
 					<button id="auto-abschickbot-stop" type="button"><i class="fas fa-stop"></i><span>Stopp</span></button>
 					<button id="auto-abschickbot-restart" type="button"><i class="fas fa-rotate-right"></i><span>Neustart</span></button>
+					<button id="auto-abschickbot-reset" type="button"><i class="fas fa-trash-can-arrow-up"></i><span>Abarbeitete zurücksetzen</span></button>
 					<button id="auto-abschickbot-open-now" type="button" hidden><i class="fas fa-external-link-alt"></i><span>Befehl öffnen</span></button>
 				</div>
 			</div>
@@ -257,6 +324,7 @@
 
 		const beforeInput = panel.querySelector('#auto-abschickbot-before');
 		const timeoutInput = panel.querySelector('#auto-abschickbot-timeout');
+		const offsetInput = panel.querySelector('#auto-abschickbot-offset');
 		const expiredInput = panel.querySelector('#auto-abschickbot-expired');
 		const conditionSelect = panel.querySelector('#auto-abschickbot-condition');
 		const status = panel.querySelector('#auto-abschickbot-status');
@@ -264,12 +332,14 @@
 		const startButton = panel.querySelector('#auto-abschickbot-start');
 		const stopButton = panel.querySelector('#auto-abschickbot-stop');
 		const restartButton = panel.querySelector('#auto-abschickbot-restart');
+		const resetButton = panel.querySelector('#auto-abschickbot-reset');
 		const stateLabel = panel.querySelector('#auto-abschickbot-state');
 		const stateBadge = panel.querySelector('#auto-abschickbot-badge');
 		const toggleButton = panel.querySelector('#auto-abschickbot-toggle');
 		let collapsed = false;
 		beforeInput.value = String(settings.clickBeforeSeconds);
 		timeoutInput.value = String(settings.dsPageTimeoutSeconds);
+		offsetInput.value = String(settings.sendOffsetMs);
 		expiredInput.checked = settings.sendExpired;
 		conditionSelect.value = settings.sendCondition;
 		try { collapsed = localStorage.getItem('auto-abschickbot:collapsed') === 'true'; } catch {}
@@ -280,11 +350,13 @@
 
 		const saveSettings = () => {
 			settings.clickBeforeSeconds = clamp(beforeInput.value, 0, 3600, DEFAULTS.clickBeforeSeconds);
-			settings.dsPageTimeoutSeconds = clamp(timeoutInput.value, 0, 600, DEFAULTS.dsPageTimeoutSeconds);
+			settings.dsPageTimeoutSeconds = clamp(timeoutInput.value, 1, 600, DEFAULTS.dsPageTimeoutSeconds);
+			settings.sendOffsetMs = clamp(offsetInput.value, -10000, 10000, DEFAULTS.sendOffsetMs);
 			settings.sendExpired = expiredInput.checked;
 			settings.sendCondition = conditionSelect.value === 'checked' ? 'checked' : 'unchecked';
 			beforeInput.value = String(settings.clickBeforeSeconds);
 			timeoutInput.value = String(settings.dsPageTimeoutSeconds);
+			offsetInput.value = String(settings.sendOffsetMs);
 			try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
 		};
 
@@ -309,9 +381,9 @@
 		};
 
 		const parseSendTime = value => {
-			const match = value.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+			const match = value.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?/);
 			if (!match) return NaN;
-			return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]), Number(match[4]), Number(match[5]), Number(match[6] || 0)).getTime();
+			return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]), Number(match[4]), Number(match[5]), Number(match[6] || 0), Number((match[7] || '').padEnd(3, '0'))).getTime();
 		};
 
 		const getAutoSendValue = commandId => {
@@ -322,20 +394,57 @@
 			try { localStorage.setItem(`${AUTO_SEND_STORAGE_PREFIX}${plannerId}:${commandId}`, String(checked)); } catch {}
 		};
 
-		const readCommand = row => {
-			const type = (row.cells[6]?.querySelector('[data-content]')?.getAttribute('data-content') || row.cells[6]?.innerText || '').trim();
-			const typeKey = type.toLowerCase();
-			const action = Object.prototype.hasOwnProperty.call(TYPE_ACTION_MAP, typeKey) ? TYPE_ACTION_MAP[typeKey] : null;
-			const sendAt = parseSendTime(row.cells[7]?.innerText || '');
+		const reportStorageError = error => {
+			storageError = true;
+			running = false;
+			clearTimeout(timer);
+			console.error('Auto Abschickbot: Statusspeicher nicht verfügbar.', error);
+			ensureAutoSendColumn();
+			render('Statusspeicher nicht verfügbar. Verarbeitung gestoppt; Spielseiten können bereits geöffnet sein.');
+		};
+
+		const isProcessed = attackId => {
+			if (!attackId || storageError) return true;
+			try {
+				return localStorage.getItem(PROCESSED_STORAGE_PREFIX + attackId) === 'true';
+			} catch (error) {
+				reportStorageError(error);
+				return true;
+			}
+		};
+
+		const markProcessed = attackId => {
+			if (!attackId || storageError) return false;
+			try {
+				localStorage.setItem(PROCESSED_STORAGE_PREFIX + attackId, 'true');
+				return true;
+			} catch (error) {
+				reportStorageError(error);
+				return false;
+			}
+		};
+
+		const getRowIdentity = row => {
 			const anchor = row.cells[11]?.querySelector('a[href*="game.php"]');
 			const icon = anchor?.querySelector('i');
+			const idSource = row.querySelector('[onclick*="edit("]')?.getAttribute('onclick') || '';
+			const id = idSource.match(/edit\s*\(\s*['"]?(\d+)/)?.[1];
+			const dsuId = (icon?.getAttribute('onclick') || anchor?.getAttribute('onclick') || '').match(/sendattack\s*\(\s*['"]?(\d+)/)?.[1] || null;
+			if (!id && !dsuId && !anchor) return null;
+			const idKey = id || anchor?.href || dsuId;
+			const attackId = id || dsuId;
+			return { idKey, attackId, dsuId, anchor, icon };
+		};
+
+		const readCommand = row => {
+			const identity = getRowIdentity(row);
+			const { anchor, icon } = identity || {};
+			const type = (row.cells[6]?.querySelector('[data-content]')?.getAttribute('data-content') || row.cells[6]?.innerText || '').trim();
+			const action = getActionForType(type);
+			const sendAt = parseSendTime(row.cells[7]?.innerText || '');
 			if (!anchor || !icon || !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo')) || !Number.isFinite(sendAt)) return null;
 
-			const idSource = row.querySelector('[onclick*="edit("]')?.getAttribute('onclick') || '';
-			const id = idSource.match(/edit\((\d+)\)/)?.[1];
-			const dsuId = icon.getAttribute('onclick')?.match(/sendattack\((\d+)\)/)?.[1] || null;
-			const idKey = id || anchor.href;
-			return { idKey, dsuId, type, action, sendAt, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(idKey) };
+			return { ...identity, type, action, sendAt, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(identity.idKey) };
 		};
 
 		const ensureAutoSendColumn = () => {
@@ -359,8 +468,8 @@
 
 			for (const row of table?.querySelectorAll('tbody tr') || []) {
 				if (row.querySelector('.dataTables_empty')) continue;
-				const command = readCommand(row);
-				if (!command) continue;
+				const identity = getRowIdentity(row);
+				if (!identity) continue;
 
 				let cell = row.querySelector('td[data-auto-send-cell]');
 				if (!cell) {
@@ -373,15 +482,30 @@
 				if (!checkbox) {
 					checkbox = document.createElement('input');
 					checkbox.type = 'checkbox';
-					checkbox.setAttribute('aria-label', `Auto Send für Befehl ${command.idKey}`);
 					checkbox.addEventListener('click', event => event.stopPropagation());
 					checkbox.addEventListener('change', event => {
 						event.stopPropagation();
-						saveAutoSendValue(command.idKey, checkbox.checked);
+						const currentIdentity = getRowIdentity(row);
+						if (currentIdentity) saveAutoSendValue(currentIdentity.idKey, checkbox.checked);
 					});
 					cell.appendChild(checkbox);
 				}
-				checkbox.checked = command.autoSend;
+				checkbox.setAttribute('aria-label', `Auto Send für Befehl ${identity.idKey}`);
+				checkbox.checked = getAutoSendValue(identity.idKey);
+
+				let indicator = cell.querySelector('.auto-send-status');
+				if (!indicator) {
+					indicator = document.createElement('span');
+					indicator.className = 'auto-send-status';
+					cell.appendChild(indicator);
+				}
+				const sent = identity.attackId ? isProcessed(identity.attackId) : null;
+				const label = storageError ? 'Statusspeicher nicht verfügbar' : sent === null ? 'Angriffs-ID nicht erkannt' : sent ? 'Gesendet' : 'Nicht gesendet';
+				const symbol = storageError || sent === null ? '?' : sent ? '✓' : '✗';
+				if (indicator.textContent !== symbol) indicator.textContent = symbol;
+				indicator.dataset.sent = sent === null || storageError ? 'unknown' : String(sent);
+				indicator.title = label;
+				indicator.setAttribute('aria-label', label);
 			}
 		};
 
@@ -404,10 +528,14 @@
 			stateLabel.textContent = running ? 'Läuft' : 'Gestoppt';
 			stateBadge.dataset.running = String(running);
 			toggleButton.dataset.running = String(running);
-			startButton.disabled = running || !planReady;
+			startButton.disabled = storageError || running || !planReady;
 			stopButton.disabled = !running;
-			restartButton.disabled = false;
+			restartButton.disabled = storageError;
 			openNowButton.hidden = !pendingCommand;
+			if (storageError) {
+				status.textContent = 'Statusspeicher nicht verfügbar. Verarbeitung gestoppt; Spielseiten können bereits geöffnet sein.';
+				return;
+			}
 			if (pendingCommand) {
 				status.textContent = `Popup blockiert. Befehl „${pendingCommand.type}“ manuell öffnen.`;
 				return;
@@ -417,10 +545,7 @@
 				return;
 			}
 			if (running && queue.length) {
-				const launchAt = Math.max(
-					queue[0].sendAt - settings.clickBeforeSeconds * 1000,
-					lastLaunchAt + settings.dsPageTimeoutSeconds * 1000
-				);
+				const launchAt = getLaunchAt(queue[0].sendAt, settings);
 				status.textContent = `Nächster Befehl: ${queue[0].type}, Sendzeit ${new Date(queue[0].sendAt).toLocaleTimeString('de-DE')}. Öffnen in ${formatDuration(launchAt - Date.now())}.`;
 			} else if (running) {
 				status.textContent = 'Läuft. Keine weiteren zukünftigen Befehle im sichtbaren Plan.';
@@ -437,6 +562,7 @@
 					sourceVillage: url.searchParams.get('village'),
 					sendAt: command.sendAt,
 					preparedAt: Date.now(),
+					sendOffsetMs: settings.sendOffsetMs,
 					dsPageTimeoutSeconds: settings.dsPageTimeoutSeconds
 				})
 			}).toString();
@@ -452,7 +578,11 @@
 					if (anchor.contains(event.target)) event.preventDefault();
 				};
 				document.addEventListener('click', preventDuplicateNavigation, true);
-				try { icon.click(); } finally { document.removeEventListener('click', preventDuplicateNavigation, true); }
+				notifyingDsu = true;
+				try { icon.click(); } finally {
+					notifyingDsu = false;
+					document.removeEventListener('click', preventDuplicateNavigation, true);
+				}
 				return;
 			}
 			if (command.dsuId && typeof window.sendattack === 'function') {
@@ -461,15 +591,24 @@
 		};
 
 		const completeLaunch = command => {
+			if (!markProcessed(command.attackId)) {
+				pendingCommand = null;
+				return;
+			}
 			notifyDsuSendButton(command);
-			launchedIds.add(command.idKey);
+			ensureAutoSendColumn();
 			queue.shift();
 			pendingCommand = null;
-			lastLaunchAt = Date.now();
-			scheduleNext(`Bestätigungsseite für „${command.type}“ vorbereitet. Der letzte Klick bleibt manuell.`);
+			scheduleNext(`Spielseite für „${command.type}“ geöffnet. Der letzte Klick ist automatisch geplant.`);
 		};
 
 		const openGamePage = command => {
+			if (isProcessed(command.attackId)) {
+				if (queue[0]?.idKey === command.idKey) queue.shift();
+				pendingCommand = null;
+				scheduleNext(`Befehl „${command.type}“ bereits verarbeitet oder Angriffs-ID nicht verfügbar.`);
+				return false;
+			}
 			if (getAutoSendValue(command.idKey) !== (settings.sendCondition === 'checked')) {
 				if (queue[0]?.idKey === command.idKey) queue.shift();
 				pendingCommand = null;
@@ -513,10 +652,11 @@
 				return;
 			}
 
-			while (queue.length && ((queue[0].sendAt <= Date.now() && !settings.sendExpired) || launchedIds.has(queue[0].idKey))) {
+			while (queue.length && ((queue[0].sendAt <= Date.now() && !settings.sendExpired) || isProcessed(queue[0].attackId))) {
 				const missed = queue.shift();
 				message = `Befehl „${missed.type}“ übersprungen: Sendtime abgelaufen oder bereits vorbereitet.`;
 			}
+			if (storageError) return;
 
 			if (!queue.length) {
 				render(message || 'Läuft. Keine weiteren zukünftigen Befehle im sichtbaren Plan.');
@@ -524,19 +664,20 @@
 			}
 
 			render(message);
-			const plannedLaunchAt = queue[0].sendAt > Date.now()
-				? queue[0].sendAt - settings.clickBeforeSeconds * 1000
-				: Date.now();
-			const launchAt = Math.max(
-				plannedLaunchAt,
-				lastLaunchAt + settings.dsPageTimeoutSeconds * 1000
-			);
-			timer = setTimeout(() => launchCommand(queue[0]), Math.max(0, launchAt - Date.now()));
+			const launchAt = getLaunchAt(queue[0].sendAt, settings);
+			const delay = Math.max(0, launchAt - Date.now());
+			timer = setTimeout(() => {
+				if (Date.now() < getLaunchAt(queue[0].sendAt, settings)) {
+					scheduleNext();
+					return;
+				}
+				launchCommand(queue[0]);
+			}, Math.min(delay, 2147483647));
 		}
 
 		const start = (restart = false) => {
 			saveSettings();
-			if (running) return;
+			if (running || storageError) return;
 			if (!planReady) {
 				restartRequested ||= restart;
 				render('Warte, bis DS Ultimate die Planzeilen geladen hat.');
@@ -553,9 +694,11 @@
 			const expiredCommands = matchingCommands.filter(command => command.sendAt <= now);
 			const eligibleCommands = matchingCommands.filter(command => command.sendAt > now || settings.sendExpired);
 			const unmappedTypes = [...new Set(eligibleCommands.filter(command => !command.action).map(command => command.type))];
+			const missingIds = eligibleCommands.filter(command => command.action && !command.attackId);
 			queue = eligibleCommands
-				.filter(command => command.action && !launchedIds.has(command.idKey))
+				.filter(command => command.action && command.attackId && !isProcessed(command.attackId))
 				.sort((a, b) => a.sendAt - b.sendAt);
+			if (storageError) return;
 
 			if (!queue.length) {
 				let message;
@@ -567,6 +710,8 @@
 					message = `${expiredCommands.length} passende Befehle sind abgelaufen. „Abgelaufene Senden?“ ist ausgeschaltet.`;
 				} else if (unmappedTypes.length) {
 					message = `Typ-Mapping fehlt für passende Befehle: ${unmappedTypes.join(', ')}.`;
+				} else if (missingIds.length) {
+					message = `Für ${missingIds.length} passende Befehle fehlt die Angriffs-ID.`;
 				} else {
 					message = `${eligibleCommands.length} passende Befehle erkannt; sie wurden bereits vorbereitet.`;
 				}
@@ -576,7 +721,7 @@
 			}
 
 			running = true;
-			scheduleNext(`${queue.length} passende Befehle geladen.`);
+			scheduleNext(`${queue.length} passende Befehle geladen.${missingIds.length ? ` ${missingIds.length} ohne Angriffs-ID übersprungen.` : ''}`);
 		};
 
 		const stop = () => {
@@ -595,9 +740,55 @@
 			queue = [];
 			start(true);
 		});
+		resetButton.addEventListener('click', () => {
+			const wasRunning = running;
+			stop();
+			try {
+				const keys = [];
+				for (let index = 0; index < localStorage.length; index++) {
+					const key = localStorage.key(index);
+					if (key?.startsWith(PROCESSED_STORAGE_PREFIX)) keys.push(key);
+				}
+				keys.forEach(key => localStorage.removeItem(key));
+				storageError = false;
+			} catch (error) {
+				reportStorageError(error);
+				return;
+			}
+			queue = [];
+			ensureAutoSendColumn();
+			if (wasRunning) {
+				start(true);
+			} else {
+				render('Alle abgearbeiteten Befehle wurden zurückgesetzt. Diese Befehle werden beim nächsten Start wieder berücksichtigt.');
+			}
+		});
 		openNowButton.addEventListener('click', () => {
 			if (!running || !pendingCommand) return;
 			openGamePage(pendingCommand);
+		});
+		document.addEventListener('click', event => {
+			if (notifyingDsu || !event.isTrusted) return;
+			const anchor = event.target.closest?.('a[href*="game.php"]');
+			const row = anchor?.closest('#data1 tbody tr');
+			if (!row || row.cells[11] !== anchor.closest('td')) return;
+			const identity = getRowIdentity(row);
+			if (!identity || identity.anchor !== anchor || !identity.icon ||
+				!(identity.icon.classList.contains('fa-play-circle') || identity.icon.classList.contains('fa-redo'))) return;
+			if (!identity.attackId) {
+				console.error('Auto Abschickbot: Angriffs-ID für angeklickten Befehl nicht erkannt.');
+				render('Angeklickter Befehl konnte nicht gespeichert werden: Angriffs-ID fehlt.');
+				return;
+			}
+			if (markProcessed(identity.attackId)) {
+				ensureAutoSendColumn();
+				if (running) scheduleNext();
+			}
+		}, true);
+		window.addEventListener('storage', event => {
+			if (event.key !== null && !event.key.startsWith(PROCESSED_STORAGE_PREFIX)) return;
+			ensureAutoSendColumn();
+			if (running) scheduleNext();
 		});
 		toggleButton.addEventListener('click', () => {
 			collapsed = !collapsed;
@@ -607,8 +798,13 @@
 			toggleButton.setAttribute('aria-label', toggleButton.title);
 			try { localStorage.setItem('auto-abschickbot:collapsed', String(collapsed)); } catch {}
 		});
-		beforeInput.addEventListener('change', saveSettings);
-		timeoutInput.addEventListener('change', saveSettings);
+		const saveTimingSettings = () => {
+			saveSettings();
+			if (running) scheduleNext();
+		};
+		beforeInput.addEventListener('change', saveTimingSettings);
+		timeoutInput.addEventListener('change', saveTimingSettings);
+		offsetInput.addEventListener('change', saveTimingSettings);
 		expiredInput.addEventListener('change', saveSettings);
 		conditionSelect.addEventListener('change', saveSettings);
 		setInterval(() => render(), 1000);

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.0.3
+// @version      1.0.4
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -37,8 +37,48 @@ const config = {
     ]
 }
 
-const attackMovementRe = new RegExp("^(Blauer Punkt|blue dot|Roter Punkt|red dot|Attack|Offensiv|Eroberung|Conquest|Wallbreaker|Wallbrecher|Fake(?!\\s*Support))$")
-const movementRe = new RegExp("^(Blauer Punkt|blue dot|Roter Punkt|red dot|Attack|Offensiv|Eroberung|Conquest|Wallbreaker|Wallbrecher|Fake|Support|Unterst端tzung|Fast Support|Schnelle Unterst端tzung|Stand Unterst端tzung|Long-term Support \\(LTS\\)|Fake Support)$|Fake Unterst端tzung")
+function normalizeMovementType(value) {
+    return String(value || '')
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[äà]/g, 'a')
+        .replace(/ö/g, 'o')
+        .replace(/ü/g, 'u')
+        .replace(/ß/g, 'ss')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .replace(/\s+/g, ' ')
+}
+
+const ATTACK_MOVEMENT_TYPES = new Set([
+    'blauer punkt', 'blue dot',
+    'roter punkt', 'red dot',
+    'attack', 'angriff', 'angreifen', 'offensive', 'offensiv',
+    'conquest', 'eroberung',
+    'wallbreaker', 'mauerbrecher', 'wallbrecher',
+    'fake'
+])
+
+const SUPPORT_MOVEMENT_TYPES = new Set([
+    'support', 'unterstutzung',
+    'fast support', 'schnelle unterstutzung',
+    'stand support', 'standing support', 'stand unterstutzung', 'dauerunterstutzung',
+    'long term support lts', 'langzeitunterstutzung lts', 'langzeit unterstutzung lts',
+    'fake support', 'fake unterstutzung'
+])
+
+function getMovementType(content) {
+    return normalizeMovementType(content)
+}
+
+function isAttackMovement(content) {
+    const type = getMovementType(content)
+    return ATTACK_MOVEMENT_TYPES.has(type) && !type.includes('support') && !type.includes('unterstutzung')
+}
+
+function isSupportMovement(content) {
+    return SUPPORT_MOVEMENT_TYPES.has(getMovementType(content))
+}
 
 const baseUrl = "https://api.tw-connect.com"
 let ignoredPlayers = {}
@@ -101,11 +141,11 @@ function markIgnoredRows(rows) {
 }
 
 function isRowIgnored(row) {
-    const regexToUse = includeSupports ? movementRe : attackMovementRe
-
     if (
         ![...row.querySelectorAll('img[data-content]')]
-        .some(img => regexToUse.test(img.dataset.content))
+        .some(img => includeSupports
+            ? isAttackMovement(img.dataset.content) || isSupportMovement(img.dataset.content)
+            : isAttackMovement(img.dataset.content))
     ) {
         return
     }
