@@ -1,0 +1,631 @@
+// ==UserScript==
+// @name         Auto Abschickbot (Vorbereitung)
+// @namespace    auto-abschickbot
+// @version      1.0.7
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
+// @description  Plant DSU-Befehle bis zur finalen manuellen Spielbestätigung.
+// @match        https://ds-ultimate.de/tools/attackPlanner/*
+// @match        https://*.die-staemme.de/game.php*
+// @run-at       document-end
+// @grant        none
+// @noframes
+// ==/UserScript==
+
+(() => {
+	'use strict';
+
+	const TYPE_ACTION_MAP = {
+		attack: 'inc',
+		conquest: 'inc',
+		fake: 'inc',
+		wallbreaker: 'inc',
+		support: 'ut',
+		'long-term support (lts)': 'ut',
+		'fast support': 'ut',
+		'fake support': 'ut'
+	};
+
+	const SETTINGS_KEY = 'auto-abschickbot:settings';
+	const AUTO_SEND_STORAGE_PREFIX = 'auto-abschickbot:auto-send:';
+	const GAME_COMMAND_KEY = 'auto-abschickbot:game-command';
+	const DEFAULTS = { clickBeforeSeconds: 30, dsPageTimeoutSeconds: 5, sendExpired: false, sendCondition: 'unchecked' };
+
+	const readSettings = () => {
+		try {
+			const value = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+			return {
+				clickBeforeSeconds: clamp(value.clickBeforeSeconds, 0, 3600, DEFAULTS.clickBeforeSeconds),
+				dsPageTimeoutSeconds: clamp(value.dsPageTimeoutSeconds, 0, 600, DEFAULTS.dsPageTimeoutSeconds),
+				sendExpired: value.sendExpired === true,
+				sendCondition: value.sendCondition === 'checked' ? 'checked' : 'unchecked'
+			};
+		} catch {
+			return { ...DEFAULTS };
+		}
+	};
+
+	function clamp(value, min, max, fallback) {
+		const number = Number.parseInt(value, 10);
+		return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+	}
+
+	function formatDuration(milliseconds) {
+		const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+		const minutes = Math.floor(seconds / 60);
+		return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+	}
+
+	function runGamePageHelper() {
+		let command;
+		try {
+			const fragment = new URLSearchParams(location.hash.slice(1));
+			const encoded = fragment.get('auto-abschickbot');
+			if (encoded) {
+				command = JSON.parse(encoded);
+				sessionStorage.setItem(GAME_COMMAND_KEY, JSON.stringify(command));
+				history.replaceState(null, '', location.pathname + location.search);
+			} else {
+				command = JSON.parse(sessionStorage.getItem(GAME_COMMAND_KEY) || 'null');
+			}
+		} catch {
+			return;
+		}
+
+		if (!command || !Number.isFinite(command.sendAt) || !['inc', 'ut'].includes(command.action)) return;
+		const form = document.getElementById('command-data-form');
+		if (!form) return;
+
+		const pageUrl = new URL(location.href);
+		const pageTarget = pageUrl.searchParams.get('target') || form.querySelector('.village_anchor')?.dataset.id;
+		const pageVillage = pageUrl.searchParams.get('village') || form.querySelector('input[name="source_village"]')?.value;
+		if ((command.targetId && pageTarget && command.targetId !== String(pageTarget)) ||
+			(command.sourceVillage && pageVillage && command.sourceVillage !== String(pageVillage))) return;
+
+		const panel = document.createElement('aside');
+		panel.id = 'auto-abschickbot-game-panel';
+		panel.style.cssText = 'position:fixed;top:72px;right:12px;z-index:99999;width:290px;padding:12px;background:#fff;border:2px solid #526b2d;box-shadow:0 2px 8px #0005;font:13px Verdana,sans-serif;color:#222';
+
+		const title = document.createElement('strong');
+		title.textContent = 'DSU-Befehl vorbereitet';
+		const action = document.createElement('div');
+		action.style.marginTop = '6px';
+		action.textContent = `Typ: ${command.type} → ${command.action === 'inc' ? 'Angriff' : 'Unterstützung'}`;
+		const timing = document.createElement('div');
+		timing.style.marginTop = '6px';
+		const note = document.createElement('div');
+		note.style.marginTop = '6px';
+			note.textContent = 'Der letzte Versandklick bleibt manuell.';
+		panel.append(title, action, timing, note);
+		document.body.appendChild(panel);
+
+		const isConfirmPage = new URLSearchParams(location.search).get('try') === 'confirm';
+		if (isConfirmPage) {
+			const submit = document.getElementById('troop_confirm_submit');
+			if (!submit) return;
+
+			const submitWasDisabled = submit.disabled;
+			const releaseAt = Math.max(command.sendAt, Date.now() + command.dsPageTimeoutSeconds * 1000);
+			const updateCountdown = () => {
+				const remaining = releaseAt - Date.now();
+				if (remaining > 0) {
+					submit.disabled = true;
+					timing.textContent = `Finale Bestätigung in ${formatDuration(remaining)}.`;
+					return;
+				}
+
+				submit.disabled = submitWasDisabled;
+				timing.textContent = 'Du kannst jetzt manuell absenden.';
+				clearInterval(countdownTimer);
+			};
+			const countdownTimer = setInterval(updateCountdown, 250);
+			form.addEventListener('submit', event => {
+				if (Date.now() < releaseAt) {
+					event.preventDefault();
+					event.stopImmediatePropagation();
+					updateCountdown();
+				}
+			}, true);
+			updateCountdown();
+			return;
+		}
+
+		const expectedButton = document.getElementById(command.action === 'inc' ? 'target_attack' : 'target_support');
+		if (!expectedButton) {
+			timing.textContent = 'Passender Angriffs-/Unterstützungsbutton wurde nicht gefunden.';
+			return;
+		}
+
+		expectedButton.style.outline = '3px solid #526b2d';
+		expectedButton.style.outlineOffset = '2px';
+		const advanceAt = command.sendAt > Date.now()
+			? Math.max(Date.now(), command.sendAt - command.dsPageTimeoutSeconds * 1000)
+			: Date.now();
+		const advanceToConfirmation = () => {
+			const remaining = advanceAt - Date.now();
+			if (remaining > 0) {
+				timing.textContent = `Bestätigungsseite wird in ${formatDuration(remaining)} geöffnet. Sendzeit: ${new Date(command.sendAt).toLocaleString('de-DE')}.`;
+				setTimeout(advanceToConfirmation, Math.min(remaining, 250));
+				return;
+			}
+
+			if (!expectedButton.isConnected || expectedButton.disabled) {
+				timing.textContent = 'Spielbutton nicht verfügbar. Bitte den passenden Typ manuell wählen.';
+				return;
+			}
+			timing.textContent = 'Öffne die Bestätigungsseite. Der letzte Versandklick bleibt manuell.';
+			expectedButton.click();
+		};
+		advanceToConfirmation();
+	}
+
+	function runPlanner() {
+		if (!document.getElementById('data1')) return;
+
+		const settings = readSettings();
+		const plannerId = location.pathname.match(/attackPlanner\/(\d+)/)?.[1] || location.pathname;
+		const launchedIds = new Set();
+		let queue = [];
+		let pendingCommand = null;
+		let timer = null;
+		let running = false;
+		let lastLaunchAt = 0;
+		let planReady = false;
+		let restartRequested = false;
+
+		const style = document.createElement('style');
+		style.textContent = `
+			#auto-abschickbot-panel {
+				position: fixed; left: 16px; top: 50%; transform: translateY(-50%); z-index: 99999;
+				width: min(350px, calc(100vw - 32px)); padding: 14px; box-sizing: border-box;
+				background: #f7f8f6; border: 1px solid #d6ddd4; border-radius: 12px;
+				box-shadow: 0 8px 28px #17251d30; color: #202a23; font: 13px Verdana, sans-serif;
+				transition: width .18s ease, padding .18s ease;
+			}
+			#auto-abschickbot-panel .header { display: flex; align-items: center; gap: 10px; }
+			#auto-abschickbot-panel .heading { flex: 1; min-width: 0; }
+			#auto-abschickbot-panel .eyebrow { color: #68756c; font-size: 10px; text-transform: uppercase; }
+			#auto-abschickbot-panel h3 { margin: 2px 0 0; font-size: 16px; }
+			#auto-abschickbot-panel .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 20px; background: #e8ebe8; color: #46534a; font-size: 11px; font-weight: 700; white-space: nowrap; }
+			#auto-abschickbot-panel .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #68756c; }
+			#auto-abschickbot-panel .status-badge[data-running="true"] { background: #dcefe1; color: #17623a; }
+			#auto-abschickbot-panel .status-badge[data-running="true"] .status-dot { background: #178044; }
+			#auto-abschickbot-toggle { position: relative; display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border: 0; border-radius: 9px; background: #e7ece7; color: #304337; cursor: pointer; }
+			#auto-abschickbot-toggle:hover { background: #dce5dc; }
+			#auto-abschickbot-toggle::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border: 2px solid #f7f8f6; border-radius: 50%; background: #68756c; }
+			#auto-abschickbot-toggle[data-running="true"]::after { background: #178044; }
+			#auto-abschickbot-body { margin-top: 12px; }
+			#auto-abschickbot-status { min-height: 32px; margin-bottom: 10px; padding: 8px 9px; border-left: 3px solid #748575; border-radius: 4px; background: #edf0ec; line-height: 1.4; }
+			#auto-abschickbot-panel .settings { display: grid; grid-template-columns: 1fr 86px; align-items: center; gap: 8px; }
+			#auto-abschickbot-panel label { line-height: 1.3; }
+			#auto-abschickbot-panel input { width: 100%; padding: 6px 7px; box-sizing: border-box; border: 1px solid #c8d0c8; border-radius: 6px; background: #fff; color: #202a23; font: inherit; }
+			#auto-abschickbot-panel input[type="checkbox"] { width: 16px; height: 16px; justify-self: start; accent-color: #286342; }
+			#auto-abschickbot-panel select { width: 100%; padding: 6px 7px; box-sizing: border-box; border: 1px solid #c8d0c8; border-radius: 6px; background: #fff; color: #202a23; font: inherit; }
+			#auto-abschickbot-panel input:focus { outline: 2px solid #6c9577; outline-offset: 1px; }
+			#auto-abschickbot-panel .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+			#auto-abschickbot-panel .actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 9px; border: 1px solid #cbd4cb; border-radius: 7px; background: #fff; color: #334138; font: 700 12px Verdana, sans-serif; cursor: pointer; }
+			#auto-abschickbot-panel .actions button:hover:not(:disabled) { background: #eef2ee; }
+			#auto-abschickbot-panel .actions button:disabled { opacity: .42; cursor: not-allowed; }
+			#auto-abschickbot-panel #auto-abschickbot-start { border-color: #286342; background: #286342; color: #fff; }
+			#auto-abschickbot-panel #auto-abschickbot-start:hover:not(:disabled) { background: #1d5034; }
+			#auto-abschickbot-panel #auto-abschickbot-restart { border-color: #9caa9e; }
+			#auto-abschickbot-panel #auto-abschickbot-open-now { grid-column: span 2; border-color: #286342; }
+			#auto-abschickbot-open-now[hidden] { display: none !important; }
+			#data1 th[data-auto-send-header], #data1 td[data-auto-send-cell] { min-width: 82px; width: 82px; text-align: center; }
+			#data1 td[data-auto-send-cell] input { width: 16px; height: 16px; cursor: pointer; accent-color: #286342; }
+			#auto-abschickbot-panel.is-collapsed { width: 50px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+			#auto-abschickbot-panel.is-collapsed .header { display: block; }
+			#auto-abschickbot-panel.is-collapsed .heading,
+			#auto-abschickbot-panel.is-collapsed .status-badge,
+			#auto-abschickbot-panel.is-collapsed #auto-abschickbot-body { display: none; }
+			#auto-abschickbot-panel.is-collapsed #auto-abschickbot-toggle { width: 46px; height: 46px; border: 1px solid #d6ddd4; border-radius: 50%; background: #f7f8f6; box-shadow: 0 5px 18px #17251d35; }
+		`;
+		document.head.appendChild(style);
+
+		const panel = document.createElement('section');
+		panel.id = 'auto-abschickbot-panel';
+		panel.innerHTML = `
+			<header class="header">
+				<button id="auto-abschickbot-toggle" type="button" aria-label="Abschickbot minimieren" title="Abschickbot minimieren"><i class="fas fa-chevron-left"></i></button>
+				<div class="heading"><span class="eyebrow">DS Ultimate</span><h3>Abschickbot</h3></div>
+				<span id="auto-abschickbot-badge" class="status-badge" data-running="false"><span class="status-dot"></span><span id="auto-abschickbot-state">Gestoppt</span></span>
+			</header>
+			<div id="auto-abschickbot-body">
+				<div id="auto-abschickbot-status" role="status" aria-live="polite"></div>
+				<div class="settings">
+					<label for="auto-abschickbot-before">Sekunden vor Sendtime klicken</label>
+					<input id="auto-abschickbot-before" type="number" min="0" max="3600" step="1">
+					<label for="auto-abschickbot-timeout">Timeout auf DS-Seite (Sekunden)</label>
+					<input id="auto-abschickbot-timeout" type="number" min="0" max="600" step="1">
+					<label for="auto-abschickbot-expired">Abgelaufene Senden?</label>
+					<input id="auto-abschickbot-expired" type="checkbox">
+					<label for="auto-abschickbot-condition">Befehle senden, wenn</label>
+					<select id="auto-abschickbot-condition">
+						<option value="unchecked">unchecked</option>
+						<option value="checked">checked</option>
+					</select>
+				</div>
+				<div class="actions">
+					<button id="auto-abschickbot-start" type="button"><i class="fas fa-play"></i><span>Start</span></button>
+					<button id="auto-abschickbot-stop" type="button"><i class="fas fa-stop"></i><span>Stopp</span></button>
+					<button id="auto-abschickbot-restart" type="button"><i class="fas fa-rotate-right"></i><span>Neustart</span></button>
+					<button id="auto-abschickbot-open-now" type="button" hidden><i class="fas fa-external-link-alt"></i><span>Befehl öffnen</span></button>
+				</div>
+			</div>
+		`;
+		document.body.appendChild(panel);
+
+		const beforeInput = panel.querySelector('#auto-abschickbot-before');
+		const timeoutInput = panel.querySelector('#auto-abschickbot-timeout');
+		const expiredInput = panel.querySelector('#auto-abschickbot-expired');
+		const conditionSelect = panel.querySelector('#auto-abschickbot-condition');
+		const status = panel.querySelector('#auto-abschickbot-status');
+		const openNowButton = panel.querySelector('#auto-abschickbot-open-now');
+		const startButton = panel.querySelector('#auto-abschickbot-start');
+		const stopButton = panel.querySelector('#auto-abschickbot-stop');
+		const restartButton = panel.querySelector('#auto-abschickbot-restart');
+		const stateLabel = panel.querySelector('#auto-abschickbot-state');
+		const stateBadge = panel.querySelector('#auto-abschickbot-badge');
+		const toggleButton = panel.querySelector('#auto-abschickbot-toggle');
+		let collapsed = false;
+		beforeInput.value = String(settings.clickBeforeSeconds);
+		timeoutInput.value = String(settings.dsPageTimeoutSeconds);
+		expiredInput.checked = settings.sendExpired;
+		conditionSelect.value = settings.sendCondition;
+		try { collapsed = localStorage.getItem('auto-abschickbot:collapsed') === 'true'; } catch {}
+		panel.classList.toggle('is-collapsed', collapsed);
+		toggleButton.querySelector('i').className = collapsed ? 'fas fa-paper-plane' : 'fas fa-chevron-left';
+		toggleButton.title = collapsed ? 'Abschickbot öffnen' : 'Abschickbot minimieren';
+		toggleButton.setAttribute('aria-label', toggleButton.title);
+
+		const saveSettings = () => {
+			settings.clickBeforeSeconds = clamp(beforeInput.value, 0, 3600, DEFAULTS.clickBeforeSeconds);
+			settings.dsPageTimeoutSeconds = clamp(timeoutInput.value, 0, 600, DEFAULTS.dsPageTimeoutSeconds);
+			settings.sendExpired = expiredInput.checked;
+			settings.sendCondition = conditionSelect.value === 'checked' ? 'checked' : 'unchecked';
+			beforeInput.value = String(settings.clickBeforeSeconds);
+			timeoutInput.value = String(settings.dsPageTimeoutSeconds);
+			try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
+		};
+
+		const getRows = () => {
+			const table = document.getElementById('data1');
+			if (window.jQuery?.fn?.dataTable?.isDataTable?.(table)) {
+				return window.jQuery(table).DataTable().rows({ search: 'applied' }).nodes().toArray();
+			}
+			return [...table.querySelectorAll('tbody tr')];
+		};
+
+		const isPlanReady = () => {
+			const table = document.getElementById('data1');
+			if (!table) return false;
+			if (table.dataset.tmGlobalFilter === 'loading') return false;
+			if (table.dataset.tmGlobalFilter === 'ready' || table.dataset.tmGlobalFilter === 'error') return true;
+			if (document.getElementById('tm-attack-filter-toolbar')) return false;
+			if (window.jQuery?.fn?.dataTable?.isDataTable?.(table)) {
+				return Boolean(window.jQuery(table).DataTable().settings()[0]?._bInitComplete);
+			}
+			return table.querySelectorAll('tbody tr').length > 0;
+		};
+
+		const parseSendTime = value => {
+			const match = value.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+			if (!match) return NaN;
+			return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]), Number(match[4]), Number(match[5]), Number(match[6] || 0)).getTime();
+		};
+
+		const getAutoSendValue = commandId => {
+			try { return localStorage.getItem(`${AUTO_SEND_STORAGE_PREFIX}${plannerId}:${commandId}`) === 'true'; } catch { return false; }
+		};
+
+		const saveAutoSendValue = (commandId, checked) => {
+			try { localStorage.setItem(`${AUTO_SEND_STORAGE_PREFIX}${plannerId}:${commandId}`, String(checked)); } catch {}
+		};
+
+		const readCommand = row => {
+			const type = (row.cells[6]?.querySelector('[data-content]')?.getAttribute('data-content') || row.cells[6]?.innerText || '').trim();
+			const typeKey = type.toLowerCase();
+			const action = Object.prototype.hasOwnProperty.call(TYPE_ACTION_MAP, typeKey) ? TYPE_ACTION_MAP[typeKey] : null;
+			const sendAt = parseSendTime(row.cells[7]?.innerText || '');
+			const anchor = row.cells[11]?.querySelector('a[href*="game.php"]');
+			const icon = anchor?.querySelector('i');
+			if (!anchor || !icon || !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo')) || !Number.isFinite(sendAt)) return null;
+
+			const idSource = row.querySelector('[onclick*="edit("]')?.getAttribute('onclick') || '';
+			const id = idSource.match(/edit\((\d+)\)/)?.[1];
+			const dsuId = icon.getAttribute('onclick')?.match(/sendattack\((\d+)\)/)?.[1] || null;
+			const idKey = id || anchor.href;
+			return { idKey, dsuId, type, action, sendAt, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(idKey) };
+		};
+
+		const ensureAutoSendColumn = () => {
+			const table = document.getElementById('data1');
+			const thead = table?.querySelector('thead');
+			const headerRow = thead && [...thead.querySelectorAll('tr')].find(row => !row.classList.contains('tm-filter-row'));
+			if (headerRow && !headerRow.querySelector('th[data-auto-send-header]')) {
+				const header = document.createElement('th');
+				header.dataset.autoSendHeader = 'true';
+				header.textContent = 'Auto Send';
+				header.setAttribute('aria-label', 'Auto Send');
+				headerRow.appendChild(header);
+			}
+
+			const filterRow = thead?.querySelector('tr.tm-filter-row');
+			if (filterRow && !filterRow.querySelector('th[data-auto-send-filter]')) {
+				const filterCell = document.createElement('th');
+				filterCell.dataset.autoSendFilter = 'true';
+				filterRow.appendChild(filterCell);
+			}
+
+			for (const row of table?.querySelectorAll('tbody tr') || []) {
+				if (row.querySelector('.dataTables_empty')) continue;
+				const command = readCommand(row);
+				if (!command) continue;
+
+				let cell = row.querySelector('td[data-auto-send-cell]');
+				if (!cell) {
+					cell = document.createElement('td');
+					cell.dataset.autoSendCell = 'true';
+					row.appendChild(cell);
+				}
+
+				let checkbox = cell.querySelector('input[type="checkbox"]');
+				if (!checkbox) {
+					checkbox = document.createElement('input');
+					checkbox.type = 'checkbox';
+					checkbox.setAttribute('aria-label', `Auto Send für Befehl ${command.idKey}`);
+					checkbox.addEventListener('click', event => event.stopPropagation());
+					checkbox.addEventListener('change', event => {
+						event.stopPropagation();
+						saveAutoSendValue(command.idKey, checkbox.checked);
+					});
+					cell.appendChild(checkbox);
+				}
+				checkbox.checked = command.autoSend;
+			}
+		};
+
+		let autoSendObserver = null;
+		const installAutoSendColumn = () => {
+			const table = document.getElementById('data1');
+			if (!table) return;
+			ensureAutoSendColumn();
+			if (window.jQuery?.fn?.dataTable?.isDataTable?.(table) && !table.dataset.autoSendDrawBound) {
+				window.jQuery(table).on('draw.dt.autoAbschickbot', ensureAutoSendColumn);
+				table.dataset.autoSendDrawBound = 'true';
+			}
+			if (!autoSendObserver) {
+				autoSendObserver = new MutationObserver(() => ensureAutoSendColumn());
+				autoSendObserver.observe(table, { childList: true, subtree: true });
+			}
+		};
+
+		const render = message => {
+			stateLabel.textContent = running ? 'Läuft' : 'Gestoppt';
+			stateBadge.dataset.running = String(running);
+			toggleButton.dataset.running = String(running);
+			startButton.disabled = running || !planReady;
+			stopButton.disabled = !running;
+			restartButton.disabled = false;
+			openNowButton.hidden = !pendingCommand;
+			if (pendingCommand) {
+				status.textContent = `Popup blockiert. Befehl „${pendingCommand.type}“ manuell öffnen.`;
+				return;
+			}
+			if (message) {
+				status.textContent = message;
+				return;
+			}
+			if (running && queue.length) {
+				const launchAt = Math.max(
+					queue[0].sendAt - settings.clickBeforeSeconds * 1000,
+					lastLaunchAt + settings.dsPageTimeoutSeconds * 1000
+				);
+				status.textContent = `Nächster Befehl: ${queue[0].type}, Sendzeit ${new Date(queue[0].sendAt).toLocaleTimeString('de-DE')}. Öffnen in ${formatDuration(launchAt - Date.now())}.`;
+			} else if (running) {
+				status.textContent = 'Läuft. Keine weiteren zukünftigen Befehle im sichtbaren Plan.';
+			}
+		};
+
+		const getGameUrl = command => {
+			const url = new URL(command.href);
+			url.hash = new URLSearchParams({
+				'auto-abschickbot': JSON.stringify({
+					type: command.type,
+					action: command.action,
+					targetId: url.searchParams.get('target'),
+					sourceVillage: url.searchParams.get('village'),
+					sendAt: command.sendAt,
+					preparedAt: Date.now(),
+					dsPageTimeoutSeconds: settings.dsPageTimeoutSeconds
+				})
+			}).toString();
+			return url.href;
+		};
+
+		const notifyDsuSendButton = command => {
+			const row = getRows().find(candidate => readCommand(candidate)?.idKey === command.idKey);
+			const anchor = row?.cells[11]?.querySelector('a[href*="game.php"]');
+			const icon = anchor?.querySelector('i');
+			if (anchor && icon) {
+				const preventDuplicateNavigation = event => {
+					if (anchor.contains(event.target)) event.preventDefault();
+				};
+				document.addEventListener('click', preventDuplicateNavigation, true);
+				try { icon.click(); } finally { document.removeEventListener('click', preventDuplicateNavigation, true); }
+				return;
+			}
+			if (command.dsuId && typeof window.sendattack === 'function') {
+				try { window.sendattack(Number(command.dsuId)); } catch {}
+			}
+		};
+
+		const completeLaunch = command => {
+			notifyDsuSendButton(command);
+			launchedIds.add(command.idKey);
+			queue.shift();
+			pendingCommand = null;
+			lastLaunchAt = Date.now();
+			scheduleNext(`Bestätigungsseite für „${command.type}“ vorbereitet. Der letzte Klick bleibt manuell.`);
+		};
+
+		const openGamePage = command => {
+			if (getAutoSendValue(command.idKey) !== (settings.sendCondition === 'checked')) {
+				if (queue[0]?.idKey === command.idKey) queue.shift();
+				pendingCommand = null;
+				scheduleNext(`Befehl „${command.type}“ übersprungen: Auto Send erfüllt die gewählte Bedingung nicht mehr.`);
+				return false;
+			}
+			if (Date.now() >= command.sendAt && !settings.sendExpired) {
+				if (queue[0]?.idKey === command.idKey) queue.shift();
+				pendingCommand = null;
+				scheduleNext(`Befehl „${command.type}“ übersprungen: Sendtime inzwischen abgelaufen.`);
+				return false;
+			}
+			const gameWindow = window.open(getGameUrl(command), '_blank');
+			if (!gameWindow) {
+				pendingCommand = command;
+				render();
+				return false;
+			}
+			completeLaunch(command);
+			return true;
+		};
+
+		const launchCommand = command => {
+			if (getAutoSendValue(command.idKey) !== (settings.sendCondition === 'checked')) {
+				queue.shift();
+				scheduleNext(`Befehl „${command.type}“ übersprungen: Auto Send erfüllt die gewählte Bedingung nicht mehr.`);
+				return;
+			}
+			if (Date.now() >= command.sendAt && !settings.sendExpired) {
+				queue.shift();
+				scheduleNext(`Befehl „${command.type}“ übersprungen: Sendtime ist erreicht/abgelaufen.`);
+				return;
+			}
+			openGamePage(command);
+		};
+
+		function scheduleNext(message) {
+			clearTimeout(timer);
+			if (!running || pendingCommand) {
+				render(message);
+				return;
+			}
+
+			while (queue.length && ((queue[0].sendAt <= Date.now() && !settings.sendExpired) || launchedIds.has(queue[0].idKey))) {
+				const missed = queue.shift();
+				message = `Befehl „${missed.type}“ übersprungen: Sendtime abgelaufen oder bereits vorbereitet.`;
+			}
+
+			if (!queue.length) {
+				render(message || 'Läuft. Keine weiteren zukünftigen Befehle im sichtbaren Plan.');
+				return;
+			}
+
+			render(message);
+			const plannedLaunchAt = queue[0].sendAt > Date.now()
+				? queue[0].sendAt - settings.clickBeforeSeconds * 1000
+				: Date.now();
+			const launchAt = Math.max(
+				plannedLaunchAt,
+				lastLaunchAt + settings.dsPageTimeoutSeconds * 1000
+			);
+			timer = setTimeout(() => launchCommand(queue[0]), Math.max(0, launchAt - Date.now()));
+		}
+
+		const start = (restart = false) => {
+			saveSettings();
+			if (running) return;
+			if (!planReady) {
+				restartRequested ||= restart;
+				render('Warte, bis DS Ultimate die Planzeilen geladen hat.');
+				return;
+			}
+			restartRequested = false;
+
+			const now = Date.now();
+			installAutoSendColumn();
+			const rows = getRows();
+			const commands = rows.map(readCommand).filter(Boolean);
+			const shouldAutoSend = settings.sendCondition === 'checked';
+			const matchingCommands = commands.filter(command => command.autoSend === shouldAutoSend);
+			const expiredCommands = matchingCommands.filter(command => command.sendAt <= now);
+			const eligibleCommands = matchingCommands.filter(command => command.sendAt > now || settings.sendExpired);
+			const unmappedTypes = [...new Set(eligibleCommands.filter(command => !command.action).map(command => command.type))];
+			queue = eligibleCommands
+				.filter(command => command.action && !launchedIds.has(command.idKey))
+				.sort((a, b) => a.sendAt - b.sendAt);
+
+			if (!queue.length) {
+				let message;
+				if (!commands.length) {
+					message = `Keine Befehle erkannt (${rows.length} Planzeilen geprüft). Prüfe Sendbutton und Sendtime.`;
+				} else if (!matchingCommands.length) {
+					message = `${commands.length} Befehle erkannt; keiner erfüllt Auto Send = ${settings.sendCondition}.`;
+				} else if (expiredCommands.length && !settings.sendExpired && expiredCommands.length === matchingCommands.length) {
+					message = `${expiredCommands.length} passende Befehle sind abgelaufen. „Abgelaufene Senden?“ ist ausgeschaltet.`;
+				} else if (unmappedTypes.length) {
+					message = `Typ-Mapping fehlt für passende Befehle: ${unmappedTypes.join(', ')}.`;
+				} else {
+					message = `${eligibleCommands.length} passende Befehle erkannt; sie wurden bereits vorbereitet.`;
+				}
+				if (restart) running = true;
+				render(restart ? `Läuft. ${message}` : message);
+				return;
+			}
+
+			running = true;
+			scheduleNext(`${queue.length} passende Befehle geladen.`);
+		};
+
+		const stop = () => {
+			running = false;
+			restartRequested = false;
+			pendingCommand = null;
+			clearTimeout(timer);
+			openNowButton.hidden = true;
+			render('Gestoppt. Bereits geöffnete Spielseiten bleiben unverändert.');
+		};
+
+		startButton.addEventListener('click', () => start());
+		stopButton.addEventListener('click', stop);
+		panel.querySelector('#auto-abschickbot-restart').addEventListener('click', () => {
+			stop();
+			queue = [];
+			start(true);
+		});
+		openNowButton.addEventListener('click', () => {
+			if (!running || !pendingCommand) return;
+			openGamePage(pendingCommand);
+		});
+		toggleButton.addEventListener('click', () => {
+			collapsed = !collapsed;
+			panel.classList.toggle('is-collapsed', collapsed);
+			toggleButton.querySelector('i').className = collapsed ? 'fas fa-paper-plane' : 'fas fa-chevron-left';
+			toggleButton.title = collapsed ? 'Abschickbot öffnen' : 'Abschickbot minimieren';
+			toggleButton.setAttribute('aria-label', toggleButton.title);
+			try { localStorage.setItem('auto-abschickbot:collapsed', String(collapsed)); } catch {}
+		});
+		beforeInput.addEventListener('change', saveSettings);
+		timeoutInput.addEventListener('change', saveSettings);
+		expiredInput.addEventListener('change', saveSettings);
+		conditionSelect.addEventListener('change', saveSettings);
+		setInterval(() => render(), 1000);
+		render('Warte auf die geladenen Planzeilen.');
+		const readinessTimer = setInterval(() => {
+			if (!isPlanReady()) return;
+			planReady = true;
+			clearInterval(readinessTimer);
+			installAutoSendColumn();
+			if (restartRequested) start(true);
+			else render('Plan geladen. Start ist bereit.');
+		}, 250);
+	}
+
+	if (location.hostname.endsWith('.die-staemme.de')) {
+		runGamePageHelper();
+	} else if (location.hostname === 'ds-ultimate.de') {
+		runPlanner();
+	}
+})();

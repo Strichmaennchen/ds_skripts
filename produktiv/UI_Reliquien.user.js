@@ -1,7 +1,6 @@
 // ==UserScript==
-// @name         Reliquiensrtipz
-// @namespace    reliquiensrtipz
-// @version      3.6.10
+// @name         UI: Reliquien
+// @version      3.6.11
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
