@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.21
+// @version      1.0.22
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -80,6 +80,7 @@
 	const PAGE_LOAD_BUFFER_SECONDS = 5;
 	const MAX_CLOCK_DIFFERENCE_MS = 24 * 60 * 60 * 1000;
 	const EXPIRED_LAUNCH_INTERVAL_MS = 1000;
+	const CLOSE_TAB_DELAY_MS = 3000;
 
 	const readSettings = () => {
 		try {
@@ -128,7 +129,23 @@
 			} else {
 				command = JSON.parse(sessionStorage.getItem(GAME_COMMAND_KEY) || 'null');
 			}
-		} catch {
+		} catch (error) {
+			console.error('Auto Abschickbot: Spielbefehl konnte nicht gelesen oder gespeichert werden.', error);
+			return;
+		}
+
+		if (command?.sendAttempted === true) {
+			const message = document.createElement('div');
+			message.setAttribute('role', 'status');
+			message.style.cssText = 'position:fixed;top:72px;right:12px;z-index:99999;max-width:350px;padding:14px;background:#f7f8f6;border:1px solid #d6ddd4;border-radius:12px;color:#202a23;font:13px Verdana,sans-serif;';
+			message.textContent = 'Versandklick wurde ausgelöst. Der Tab wird in 3 Sekunden geschlossen; der Versand wurde nicht automatisch überprüft.';
+			document.body.appendChild(message);
+			setTimeout(() => {
+				window.close();
+				setTimeout(() => {
+					message.textContent = 'Der Tab konnte nicht automatisch geschlossen werden. Bitte Versand prüfen und den Tab manuell schließen.';
+				}, 250);
+			}, CLOSE_TAB_DELAY_MS);
 			return;
 		}
 
@@ -251,10 +268,29 @@
 				console.warn('Auto Abschickbot: Die Sendzeit kann wegen der Seiten-Wartezeit nicht eingehalten werden.');
 			}
 			let finished = false;
+			let sendAttempted = false;
 			let sendTimer;
 			const countdownTimer = setInterval(() => {
 				timing.textContent = `Abschicken in ${formatDuration(deadline - performance.now())}.`;
 			}, 250);
+			const finishCommand = () => {
+				try {
+					sessionStorage.setItem(GAME_COMMAND_KEY, JSON.stringify({ sendAttempted: true }));
+				} catch (error) {
+					timing.textContent = 'Spielbefehl konnte nicht abgeschlossen werden. Kein automatischer Versand; bitte manuell prüfen.';
+					console.error('Auto Abschickbot: Spielbefehl konnte nicht abgeschlossen werden.', error);
+					return false;
+				}
+				sendAttempted = true;
+				finished = true;
+				clearTimeout(sendTimer);
+				clearInterval(countdownTimer);
+				timing.textContent = 'Versandklick wird ausgelöst. Nach dem Seitenwechsel wird der Tab geschlossen.';
+				setTimeout(() => {
+					timing.textContent = 'Kein Seitenwechsel nach dem Versandklick. Bitte Versand und mögliche Fehlermeldungen prüfen.';
+				}, CLOSE_TAB_DELAY_MS);
+				return true;
+			};
 			const sendWhenReady = () => {
 				if (finished) return;
 				const remaining = deadline - performance.now();
@@ -262,26 +298,37 @@
 					sendTimer = setTimeout(sendWhenReady, Math.min(remaining, 2147483647));
 					return;
 				}
-				finished = true;
-				clearInterval(countdownTimer);
 				if (!submit.isConnected || submit.disabled) {
+					finished = true;
+					clearInterval(countdownTimer);
 					timing.textContent = 'Versandbutton nicht verfügbar oder deaktiviert. Bitte manuell prüfen.';
 					console.error('Auto Abschickbot: Versandbutton nicht verfügbar oder deaktiviert.');
 					return;
 				}
-				if (!selectBuilding()) return;
+				if (!selectBuilding()) {
+					finished = true;
+					clearInterval(countdownTimer);
+					return;
+				}
+				if (!finishCommand()) {
+					finished = true;
+					clearInterval(countdownTimer);
+					return;
+				}
 				submit.click();
-				timing.textContent = 'Der automatische Versandklick wurde ausgelöst.';
 			};
 			form.addEventListener('submit', event => {
 				if (performance.now() < deadline) {
 					event.preventDefault();
 					event.stopImmediatePropagation();
-				} else if (!finished) {
-					finished = true;
-					clearTimeout(sendTimer);
-					clearInterval(countdownTimer);
-					timing.textContent = 'Manueller Versand ausgelöst; automatischer Klick abgebrochen.';
+				} else if (!sendAttempted) {
+					if (!finishCommand()) {
+						event.preventDefault();
+						event.stopImmediatePropagation();
+						finished = true;
+						clearTimeout(sendTimer);
+						clearInterval(countdownTimer);
+					}
 				}
 			}, true);
 			timing.textContent = `Abschicken in ${formatDuration(delay)}.`;
@@ -464,7 +511,7 @@
 					<button id="auto-abschickbot-start" type="button"><i class="fas fa-play"></i><span>Start</span></button>
 					<button id="auto-abschickbot-stop" type="button"><i class="fas fa-stop"></i><span>Stopp</span></button>
 					<button id="auto-abschickbot-restart" type="button"><i class="fas fa-rotate-right"></i><span>Neustart</span></button>
-					<button id="auto-abschickbot-reset" type="button"><i class="fas fa-trash-can-arrow-up"></i><span>Abarbeitete zurücksetzen</span></button>
+					<button id="auto-abschickbot-reset" type="button"><i class="fas fa-trash-can-arrow-up"></i><span>Zurücksetzen und Beenden</span></button>
 					<button id="auto-abschickbot-open-now" type="button" hidden><i class="fas fa-external-link-alt"></i><span>Befehl öffnen</span></button>
 				</div>
 			</div>
@@ -903,7 +950,6 @@
 			start(true);
 		});
 		resetButton.addEventListener('click', () => {
-			const wasRunning = running;
 			stop();
 			try {
 				const keys = [];
@@ -919,11 +965,7 @@
 			}
 			queue = [];
 			ensureAutoSendColumn();
-			if (wasRunning) {
-				start(true);
-			} else {
-				render('Alle abgearbeiteten Befehle wurden zurückgesetzt. Diese Befehle werden beim nächsten Start wieder berücksichtigt.');
-			}
+			render('Gestoppt und alle abgearbeiteten Befehle zurückgesetzt. Bereits geöffnete Spielseiten bleiben unverändert.');
 		});
 		openNowButton.addEventListener('click', () => {
 			if (!running || !pendingCommand) return;
