@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.14
+// @version      3.6.15
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -413,8 +413,14 @@
             const style = document.createElement('style');
             style.id = 'reliquiensrtipz-resource-factor-style';
             style.textContent = `
+                .reliquiensrtipz-resource-summary {
+                    border-top: 1px solid #603000;
+                    margin: 4px -5px 0;
+                    padding: 5px;
+                }
                 .reliquiensrtipz-resource-factor {
                     color: #1f5a38;
+                    padding: 2px;
                 }
                 .reliquiensrtipz-resource-factor-value {
                     font-weight: 700;
@@ -446,19 +452,25 @@
                 const value = document.createElement('span');
                 value.className = 'reliquiensrtipz-resource-factor-value';
                 value.textContent = calculateResourceFactor(relic).toLocaleString('de-DE', { maximumFractionDigits: 2 });
-                factor.append('Ressourcenfaktor: ', value);
+                factor.append('Rohstofffaktor: ', value);
 
-                if (details.tagName === 'TABLE' || details.tagName === 'TBODY') {
+                const body = details.querySelector('.body');
+                if (body) {
+                    const summary = document.createElement('div');
+                    summary.className = 'reliquiensrtipz-resource-summary';
+                    summary.appendChild(factor);
+                    body.appendChild(summary);
+                } else if (details.tagName === 'TABLE' || details.tagName === 'TBODY') {
                     const body = details.tagName === 'TABLE' ? (details.tBodies[0] || details.createTBody()) : details;
-                    const row = body.insertRow(0);
+                    const row = body.insertRow();
                     const cell = row.insertCell();
-                    cell.colSpan = Math.max(1, [...(body.rows[1]?.cells || [])].reduce((count, item) => count + item.colSpan, 0));
+                    cell.colSpan = Math.max(1, [...(body.rows[0]?.cells || [])].reduce((count, item) => count + item.colSpan, 0));
                     cell.appendChild(factor);
                 } else if (details.tagName === 'TR') {
-                    const cell = details.insertCell(0);
+                    const cell = details.insertCell();
                     cell.appendChild(factor);
                 } else {
-                    details.prepend(factor);
+                    details.appendChild(factor);
                 }
             }
 
