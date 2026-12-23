@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.17
+// @version      3.6.18
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -68,6 +68,7 @@
         defaultSort: settings.defaultSort === 'resource_asc' ? 'resource_desc'
             : Object.prototype.hasOwnProperty.call(SORT_LABELS, settings.defaultSort) ? settings.defaultSort : 'quality_desc',
         resourceFactorWeights: readResourceFactorWeights(settings.resourceFactorWeights),
+        showQuickOverview: typeof settings.showQuickOverview === 'boolean' ? settings.showQuickOverview : true,
         showDiscoveredBy: typeof settings.showDiscoveredBy === 'boolean'
             ? settings.showDiscoveredBy : localStorage.getItem('reliquiensrtipz:show-discovered-by') !== 'false'
     };
@@ -246,16 +247,15 @@
                 font: 12px Verdana, sans-serif;
             }
             #rs_settings_dialog input[type="checkbox"] { width: 18px; height: 18px; accent-color: #775431; }
-            #rs_settings_dialog button, #rs_overview_settings {
+            #rs_settings_dialog button {
                 min-height: 32px; border: 1px solid #80613d; border-radius: 6px; padding: 6px 12px;
                 background: #775431; color: #fffaf0; font: bold 12px Verdana, sans-serif; cursor: pointer;
             }
-            #rs_settings_dialog button:hover, #rs_overview_settings:hover { filter: brightness(1.12); }
-            #rs_settings_dialog .rs-secondary, #rs_overview_settings { background: #fffaf0; color: #604526; }
+            #rs_settings_dialog button:hover { filter: brightness(1.12); }
+            #rs_settings_dialog .rs-secondary { background: #fffaf0; color: #604526; }
             #rs_settings_dialog .rs-actions {
                 display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px;
             }
-            #rs_overview_settings { display: block; margin: 8px 0; }
         `;
         document.head.appendChild(style);
         document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !CONFIG.showDiscoveredBy);
@@ -267,6 +267,7 @@
             <h3>Allgemein</h3>
             <label class="rs-row">"Entdeckt von" anzeigen <input type="checkbox" id="rs_show_discovered_by"></label>
             <h3>Rohstofffaktoren</h3>
+            <label class="rs-row">Rohstofffaktor Schnellübersicht <input type="checkbox" id="rs_show_quick_overview"></label>
             <label class="rs-row">Stall-Rekrutierungskosten <input type="number" id="rs_weight_stableRecruitmentCost" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
             <label class="rs-row">Beutekapazität <input type="number" id="rs_weight_lootCapacity" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
             <label class="rs-row">Rohstoffproduktion <input type="number" id="rs_weight_resourceProduction" min="0" max="${MAX_RESOURCE_FACTOR_WEIGHT}" step="any"></label>
@@ -292,8 +293,9 @@
                 weights[key] = value;
             }
             const showDiscoveredBy = document.getElementById('rs_show_discovered_by').checked;
+            const showQuickOverview = document.getElementById('rs_show_quick_overview').checked;
             const weightsChanged = Object.keys(weights).some(key => weights[key] !== CONFIG.resourceFactorWeights[key]);
-            if (!saveConfig({ ...CONFIG, resourceFactorWeights: weights, showDiscoveredBy })) return;
+            if (!saveConfig({ ...CONFIG, resourceFactorWeights: weights, showDiscoveredBy, showQuickOverview })) return;
             dialog.close();
             window.dispatchEvent(new CustomEvent('reliquiensrtipz-settings-changed', { detail: { weightsChanged } }));
             showSaveConfirmation('Einstellungen gespeichert');
@@ -307,6 +309,7 @@
                 CONFIG.resourceFactorWeights = weights;
                 CONFIG.showDiscoveredBy = typeof updated?.showDiscoveredBy === 'boolean'
                     ? updated.showDiscoveredBy : localStorage.getItem('reliquiensrtipz:show-discovered-by') !== 'false';
+                CONFIG.showQuickOverview = typeof updated?.showQuickOverview === 'boolean' ? updated.showQuickOverview : true;
                 document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !CONFIG.showDiscoveredBy);
                 window.dispatchEvent(new CustomEvent('reliquiensrtipz-settings-changed', { detail: { weightsChanged } }));
             } catch (error) {
@@ -320,20 +323,8 @@
             document.getElementById(`rs_weight_${key}`).value = String(CONFIG.resourceFactorWeights[key]);
         }
         document.getElementById('rs_show_discovered_by').checked = CONFIG.showDiscoveredBy;
+        document.getElementById('rs_show_quick_overview').checked = CONFIG.showQuickOverview;
         document.getElementById('rs_settings_dialog').showModal();
-    }
-
-    function initOverviewSettingsButton() {
-        if (!document.getElementById('page_relic_overview')) return;
-        const nav = Array.from(document.querySelectorAll('table.vis'))
-            .find(table => table.querySelector('a[href*="screen=relic_system"][href*="mode=inventory"]'));
-        const anchor = nav || document.getElementById('page_relic_overview');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.id = 'rs_overview_settings';
-        button.textContent = 'Einstellungen';
-        button.addEventListener('click', openSettingsDialog);
-        anchor.insertAdjacentElement('afterend', button);
     }
 
     // --- 2. Docked Panels ---
@@ -558,7 +549,15 @@
 
                 const gridElement = document.getElementById('relics');
                 const renderTileFactors = () => {
-                    if (!gridElement || typeof RelicSystem.getRelicById !== 'function') return;
+                    if (!gridElement) return;
+                    if (!CONFIG.showQuickOverview) {
+                        gridElement.querySelectorAll('.reliquiensrtipz-tile-factor').forEach(badge => badge.remove());
+                        gridElement.querySelectorAll('[title]').forEach(tile => {
+                            if (tile.title === RESOURCE_FACTOR_TOOLTIP) tile.removeAttribute('title');
+                        });
+                        return;
+                    }
+                    if (typeof RelicSystem.getRelicById !== 'function') return;
                     gridElement.querySelectorAll('img[data-id]').forEach(image => {
                         const relic = RelicSystem.getRelicById(image.dataset.id);
                         if (!relic) return;
@@ -577,6 +576,7 @@
                 };
                 if (gridElement) {
                     new MutationObserver(renderTileFactors).observe(gridElement, { childList: true, subtree: true });
+                    window.addEventListener('reliquiensrtipz-settings-changed', renderTileFactors);
                 }
 
                 const controls = document.querySelector('.relic-controls');
@@ -853,7 +853,6 @@
 
     // --- Execution ---
     initSettingsDialog();
-    initOverviewSettingsButton();
     initDockedPanels();
     initRelicGrid();
     initOverviewResourceFactors();
