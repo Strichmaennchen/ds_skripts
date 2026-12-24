@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         UI: Reliquien Standort
 // @namespace    reliquienstandort
-// @version      1.0.10
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliqien%20Standort.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliqien%20Standort.user.js
+// @version      1.0.11
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien%20Standort.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien%20Standort.user.js
 // @description  Bestimmt den besten Standort für eine Reliquie mit Bereich 2, 3 oder 4.
 // @match        https://*.die-staemme.de/game.php?village=*&screen=relic_*
 // @run-at       document-idle
