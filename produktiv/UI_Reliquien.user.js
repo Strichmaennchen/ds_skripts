@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.26
+// @version      3.6.27
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -866,7 +866,34 @@
     initOverviewResourceFactors();
     initResourceFactor();
 
+    const getReliquienState = () => {
+        const villageRelic = document.getElementById('village_relic');
+        const inactive = document.getElementById('inactive_container');
+        const remove = document.getElementById('remove_relic_container');
+        const villageText = villageRelic?.innerText || '';
+        const removeText = remove?.innerText || '';
+
+        let state = 'equipped';
+        if (inactive && getComputedStyle(inactive).display !== 'none' && /Gesperrt und inaktiv/i.test(inactive.innerText)) {
+            state = 'locked_inactive';
+        } else if (/Zustimmung liegt unter 100/i.test(villageText) || /Zustimmung liegt unter 100/i.test(removeText)) {
+            state = 'locked_consent';
+        } else if (/wieder entfernt werden/i.test(villageText) || /wieder entfernt werden/i.test(removeText)) {
+            state = 'equipped_cooldown';
+        } else if (/keine Reliquien ausgerüstet/i.test(villageText)) {
+            state = 'unequipped';
+        }
+        document.documentElement.dataset.reliquiensrtipzState = state;
+        return state;
+    };
+
     const initState = () => {
+        const inventory = document.getElementById('page_inventory');
+        const villageRelic = document.getElementById('village_relic');
+        const upgradePanel = document.getElementById('upgrade_panel');
+        if (!inventory || !villageRelic || !upgradePanel) return false;
+
+        getReliquienState();
         initDockedPanels();
 
         if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory
@@ -876,47 +903,29 @@
             initHoverDetails();
         }
 
-        const docked = [...document.querySelectorAll('#village_relic, #upgrade_panel')]
-            .every(el => el.classList.contains('relic-dock')
-                && el.querySelector(':scope > .relic-dock-handle'));
+        const docked = [villageRelic, upgradePanel].every(el =>
+            el.classList.contains('relic-dock')
+            && el.querySelector(':scope > .relic-dock-handle'));
         const relicGrid = document.getElementById('relics');
-        const inv = typeof RelicSystem !== 'undefined' ? RelicSystem.Inventory : null;
-        const renderedCount = relicGrid
-            ? relicGrid.querySelectorAll('img[data-id]').length
-            : 0;
-        const dataCount = Array.isArray(inv?.relics)
-            ? inv.relics.length
-            : Number(inv?.relics?.length || 0);
         const gridReady = !!document.querySelector('.relic-controls')
             && !!relicGrid
-            && !!document.getElementById('reliquiensrtipz-inline-settings')
-            && dataCount > 0
-            && renderedCount >= dataCount;
+            && !!document.getElementById('reliquiensrtipz-inline-settings');
 
         return docked && gridReady;
     };
 
     initState();
 
-    let retryCount = 0;
-    const retryDelays = [100, 250, 500, 1000, 2000, 4000, 8000];
-    const retryTimers = [];
+    const retryDelays = [100, 250, 500, 1000, 2000, 4000, 8000, 15000, 30000];
+    retryDelays.forEach(delay => setTimeout(initState, delay));
 
-    retryDelays.forEach(delay => {
-        retryTimers.push(setTimeout(() => {
-            retryCount++;
-            if (initState()) {
-                retryTimers.forEach(timer => clearTimeout(timer));
-                retryCount = retryDelays.length;
-            }
-        }, delay));
-    });
-
-    let retryMutation;
-    retryMutation = new MutationObserver(() => {
-        if (initState()) retryMutation.disconnect();
-    });
-    retryMutation.observe(document.documentElement, { childList: true, subtree: true });
+    let reconcileTimer = 0;
+    const scheduleInit = () => {
+        clearTimeout(reconcileTimer);
+        reconcileTimer = setTimeout(initState, 50);
+    };
+    const retryMutation = new MutationObserver(scheduleInit);
+    retryMutation.observe(document.documentElement, { childList: true, attributes: true, subtree: true });
 
     window.addEventListener('reliquiensrtipz-settings-changed', initState);
 })();
