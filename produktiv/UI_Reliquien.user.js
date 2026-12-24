@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.18
+// @version      3.6.19
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
 // @match        https://*.die-staemme.de/game.php?village=*&screen=relic_*
-// @run-at       document-idle
+// @run-at       document-end
 // @grant        none
 // @noframes
 // ==/UserScript==
@@ -365,6 +365,16 @@
                 padding: 0 !important;
                 margin: 0 !important;
                 word-break: break-word;
+            }
+            #village_relic #inactive_container,
+            #village_relic #remove_relic_container {
+                height: auto !important;
+                min-height: 39px;
+                overflow: visible !important;
+            }
+            #village_relic #inactive_container span {
+                display: inline !important;
+                white-space: normal;
             }
         `;
         document.head.appendChild(style);
