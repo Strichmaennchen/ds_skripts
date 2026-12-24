@@ -1,18 +1,32 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.28
+// @version      3.6.29
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
 // @match        https://*.die-staemme.de/game.php?village=*&screen=relic_*
-// @run-at       document-end
+// @run-at       document-start
 // @grant        none
 // @noframes
 // ==/UserScript==
 
 (() => {
     "use strict";
+
+    const bootStyle = document.createElement('style');
+    bootStyle.id = 'reliquiensrtipz-bootstrap-style';
+    bootStyle.textContent = `
+        html:not(.reliquiensrtipz-ready) #page_inventory,
+        html:not(.reliquiensrtipz-ready) #relics_container,
+        html:not(.reliquiensrtipz-ready) #village_relic,
+        html:not(.reliquiensrtipz-ready) #upgrade_panel {
+            visibility: hidden !important;
+        }
+    `;
+    (document.head || document.documentElement).appendChild(bootStyle);
+
+    const appendStyle = style => (document.head || document.documentElement).appendChild(style);
 
     const DEFAULT_RESOURCE_FACTOR_WEIGHTS = {
         stableRecruitmentCost: 1.9,
@@ -184,7 +198,7 @@
                 color: #1f5a38; font-weight: 700; flex-shrink: 0;
             }
         `;
-        document.head.appendChild(style);
+        appendStyle(style);
 
         const render = () => {
             overview.querySelectorAll('#relic_slots .relic-slot.used .description-container').forEach(description => {
@@ -257,7 +271,7 @@
                 display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px;
             }
         `;
-        document.head.appendChild(style);
+        appendStyle(style);
         document.documentElement.classList.toggle('reliquiensrtipz-hide-discovered-by', !CONFIG.showDiscoveredBy);
         const dialog = document.createElement('dialog');
         dialog.id = 'rs_settings_dialog';
@@ -377,7 +391,7 @@
                 white-space: normal;
             }
         `;
-        document.head.appendChild(style);
+        appendStyle(style);
 
         let saved = {};
         try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { }
@@ -547,7 +561,7 @@
                 overflow-wrap: anywhere; pointer-events: none;
             }
         `;
-        document.head.appendChild(style);
+        appendStyle(style);
         }
 
         if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory) {
@@ -716,7 +730,7 @@
                     font-weight: 700;
                 }
             `;
-            document.head.appendChild(style);
+            appendStyle(style);
         }
 
         if (RelicSystem.getRelicDetailsDiv.reliquiensrtipzWrapped) return true;
@@ -788,7 +802,7 @@
             }
             #relic-hover-details[hidden] { display: none; }
         `;
-        document.head.appendChild(style);
+        appendStyle(style);
 
         const tooltip = document.createElement('aside');
         tooltip.id = 'relic-hover-details';
@@ -922,7 +936,14 @@
             && !!relicGrid
             && !!document.getElementById('reliquiensrtipz-inline-settings');
 
-        return docked && gridReady;
+        const ready = docked && gridReady;
+        if (ready) {
+            document.documentElement.classList.add('reliquiensrtipz-ready');
+            bootStyle.remove();
+        } else {
+            document.documentElement.classList.remove('reliquiensrtipz-ready');
+        }
+        return ready;
     };
 
     initState();
