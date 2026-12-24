@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.27
+// @version      3.6.28
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -446,13 +446,21 @@
     // --- 3. Relic Grid, Inline-Setup, Grid-Grösse & Klick-Upgrade ---
     function initRelicGrid() {
         if (document.getElementById('page_relic_overview')) return;
+        const gridElement = document.getElementById('relics');
+        if (gridElement?.dataset.reliquiensrtipzInitialized === 'true') {
+            document.documentElement.style.setProperty('--reliquiensrtipz-columns', String(CONFIG.columns));
+            document.documentElement.style.setProperty('--reliquiensrtipz-rows', String(CONFIG.rows));
+            return;
+        }
         const updateGridDimensions = () => {
             document.documentElement.style.setProperty('--reliquiensrtipz-columns', String(CONFIG.columns));
             document.documentElement.style.setProperty('--reliquiensrtipz-rows', String(CONFIG.rows));
         };
         updateGridDimensions();
 
+        if (!document.getElementById('reliquiensrtipz-relic-grid-style')) {
         const style = document.createElement('style');
+        style.id = 'reliquiensrtipz-relic-grid-style';
         style.textContent = `
             html, body {
                 overflow-x: hidden !important;
@@ -540,6 +548,7 @@
             }
         `;
         document.head.appendChild(style);
+        }
 
         if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory) {
                 const inv = RelicSystem.Inventory;
@@ -683,6 +692,8 @@
                 renderTileFactors();
         }
 
+        const initializedGrid = document.getElementById('relics');
+        if (initializedGrid) initializedGrid.dataset.reliquiensrtipzInitialized = 'true';
     }
 
     // --- 4. Ressourcenfaktor in allen Reliquien-Detailansichten ---
@@ -916,16 +927,29 @@
 
     initState();
 
-    const retryDelays = [100, 250, 500, 1000, 2000, 4000, 8000, 15000, 30000];
+    const retryDelays = [100, 250, 500, 1000, 2000];
     retryDelays.forEach(delay => setTimeout(initState, delay));
 
     let reconcileTimer = 0;
+    let lastStructureSignature = '';
+    const getStructureSignature = () => [
+        'page_inventory', 'relics', 'relics_container', 'village_relic',
+        'upgrade_panel', 'relic-filter-window', 'inactive_container', 'remove_relic_container'
+    ].map(id => {
+        const element = document.getElementById(id);
+        return element ? `${id}:${element.getAttribute('class') || ''}:${element.hidden}` : `${id}:missing`;
+    }).join('|');
+
     const scheduleInit = () => {
+        const signature = getStructureSignature();
+        if (signature === lastStructureSignature) return;
+        lastStructureSignature = signature;
         clearTimeout(reconcileTimer);
-        reconcileTimer = setTimeout(initState, 50);
+        reconcileTimer = setTimeout(initState, 150);
     };
+    lastStructureSignature = getStructureSignature();
     const retryMutation = new MutationObserver(scheduleInit);
-    retryMutation.observe(document.documentElement, { childList: true, attributes: true, subtree: true });
+    retryMutation.observe(document.documentElement, { childList: true, subtree: true });
 
     window.addEventListener('reliquiensrtipz-settings-changed', initState);
 })();
