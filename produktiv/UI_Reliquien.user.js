@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.24
+// @version      3.6.26
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -863,25 +863,60 @@
 
     // --- Execution ---
     initSettingsDialog();
-    initDockedPanels();
-    initRelicGrid();
     initOverviewResourceFactors();
     initResourceFactor();
-    initHoverDetails();
 
-    const initObserver = new MutationObserver(() => {
-        if (document.getElementById('reliquiensrtipz-inline-settings')) {
-            initObserver.disconnect();
-            return;
-        }
+    const initState = () => {
+        initDockedPanels();
+
         if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory
             && document.querySelector('.relic-controls')
             && document.getElementById('relics')) {
             initRelicGrid();
-            if (document.getElementById('reliquiensrtipz-inline-settings')) {
-                initObserver.disconnect();
-            }
+            initHoverDetails();
         }
+
+        const docked = [...document.querySelectorAll('#village_relic, #upgrade_panel')]
+            .every(el => el.classList.contains('relic-dock')
+                && el.querySelector(':scope > .relic-dock-handle'));
+        const relicGrid = document.getElementById('relics');
+        const inv = typeof RelicSystem !== 'undefined' ? RelicSystem.Inventory : null;
+        const renderedCount = relicGrid
+            ? relicGrid.querySelectorAll('img[data-id]').length
+            : 0;
+        const dataCount = Array.isArray(inv?.relics)
+            ? inv.relics.length
+            : Number(inv?.relics?.length || 0);
+        const gridReady = !!document.querySelector('.relic-controls')
+            && !!relicGrid
+            && !!document.getElementById('reliquiensrtipz-inline-settings')
+            && dataCount > 0
+            && renderedCount >= dataCount;
+
+        return docked && gridReady;
+    };
+
+    initState();
+
+    let retryCount = 0;
+    const retryDelays = [100, 250, 500, 1000, 2000, 4000, 8000];
+    const retryTimers = [];
+
+    retryDelays.forEach(delay => {
+        retryTimers.push(setTimeout(() => {
+            retryCount++;
+            if (initState()) {
+                retryTimers.forEach(timer => clearTimeout(timer));
+                retryCount = retryDelays.length;
+            }
+        }, delay));
     });
-    initObserver.observe(document.documentElement, { childList: true, subtree: true });
+
+    let retryMutation;
+    retryMutation = new MutationObserver(() => {
+        if (initState()) retryMutation.disconnect();
+    });
+    retryMutation.observe(document.documentElement, { childList: true, subtree: true });
+
+    window.addEventListener('reliquiensrtipz-settings-changed', initState);
 })();
