@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.21
+// @version      3.6.23
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -439,13 +439,6 @@
         register('village_relic', 'Dorf-Reliquie', 96);
         register('upgrade_panel', 'Aufwerten', 350);
 
-        const dockObserver = new MutationObserver(() => {
-            register('village_relic', 'Dorf-Reliquie', 96);
-            register('upgrade_panel', 'Aufwerten', 350);
-            layout();
-        });
-        dockObserver.observe(document.documentElement, { childList: true, subtree: true });
-
         window.addEventListener('resize', layout);
         layout();
     }
@@ -548,12 +541,10 @@
         `;
         document.head.appendChild(style);
 
-        const interval = setInterval(() => {
-            if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory) {
-                clearInterval(interval);
+        if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory) {
                 const inv = RelicSystem.Inventory;
                 initResourceFactor();
-                if (!initResourceSort()) return;
+                initResourceSort();
                 const pageSize = CONFIG.columns * CONFIG.rows;
                 inv.relics_per_page = pageSize;
 
@@ -684,40 +675,13 @@
                     }
                 }
 
-                // Firefox kann das Grid oder die Panel-DOM-Struktur verzögert aufbauen.
-                const reapplyInventoryGrid = () => {
-                    const currentInv = typeof RelicSystem !== 'undefined' ? RelicSystem.Inventory : inv;
-                    if (!currentInv) return;
-                    currentInv.relics_per_page = pageSize;
-                    if (currentInv.grid) currentInv.grid.per_page = pageSize;
-                    if (typeof currentInv.updateUIKeepingSelection === 'function') {
-                        currentInv.updateUIKeepingSelection();
-                    } else if (typeof currentInv.updateUI === 'function') {
-                        currentInv.updateUI();
-                    }
-                    renderTileFactors();
-                };
-
-                reapplyInventoryGrid();
-                [150, 500, 1500, 3000].forEach(delay => setTimeout(reapplyInventoryGrid, delay));
-            }
-        }, 50);
-
-        const setupObserver = new MutationObserver(() => {
-            if (!document.querySelector('.relic-controls')) return;
-            if (document.getElementById('reliquiensrtipz-inline-settings')) {
-                setupObserver.disconnect();
-                return;
-            }
-            if (document.documentElement.dataset.reliquiensrtipzSetupRetry === 'true') return;
-            document.documentElement.dataset.reliquiensrtipzSetupRetry = 'true';
-            setTimeout(() => {
-                document.documentElement.removeAttribute('data-reliquiensrtipz-setup-retry');
-                initRelicGrid();
-            }, 100);
-            setupObserver.disconnect();
-        });
-        setupObserver.observe(document.documentElement, { childList: true, subtree: true });
+                if (typeof inv.updateUIKeepingSelection === 'function') {
+                    inv.updateUIKeepingSelection();
+                } else if (typeof inv.updateUI === 'function') {
+                    inv.updateUI();
+                }
+                renderTileFactors();
+        }
 
     }
 
@@ -903,6 +867,5 @@
     initRelicGrid();
     initOverviewResourceFactors();
     initResourceFactor();
-    setInterval(initResourceFactor, 1000);
     initHoverDetails();
 })();
