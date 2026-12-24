@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.19
+// @version      3.6.20
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -386,6 +386,7 @@
         const register = (id, label, defaultTop) => {
             const el = document.getElementById(id);
             if (!el) return;
+            if (el.classList.contains('relic-dock') && el.querySelector(':scope > .relic-dock-handle')) return;
 
             const state = saved[id] || { side: 'right', top: defaultTop };
             el.classList.add('relic-dock');
@@ -437,6 +438,13 @@
 
         register('village_relic', 'Dorf-Reliquie', 96);
         register('upgrade_panel', 'Aufwerten', 350);
+
+        const dockObserver = new MutationObserver(() => {
+            register('village_relic', 'Dorf-Reliquie', 96);
+            register('upgrade_panel', 'Aufwerten', 350);
+            layout();
+        });
+        dockObserver.observe(document.documentElement, { childList: true, subtree: true });
 
         window.addEventListener('resize', layout);
         layout();
@@ -676,10 +684,22 @@
                     }
                 }
 
-                // UI aktualisieren, damit die neue Seitengrösse greift
-                if (typeof inv.updateUI === 'function') {
-                    inv.updateUI();
-                }
+                // Firefox kann das Grid oder die Panel-DOM-Struktur verzögert aufbauen.
+                const reapplyInventoryGrid = () => {
+                    const currentInv = typeof RelicSystem !== 'undefined' ? RelicSystem.Inventory : inv;
+                    if (!currentInv) return;
+                    currentInv.relics_per_page = pageSize;
+                    if (currentInv.grid) currentInv.grid.per_page = pageSize;
+                    if (typeof currentInv.updateUIKeepingSelection === 'function') {
+                        currentInv.updateUIKeepingSelection();
+                    } else if (typeof currentInv.updateUI === 'function') {
+                        currentInv.updateUI();
+                    }
+                    renderTileFactors();
+                };
+
+                reapplyInventoryGrid();
+                [150, 500, 1500, 3000].forEach(delay => setTimeout(reapplyInventoryGrid, delay));
             }
         }, 50);
 
