@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien
 // @namespace    reliquiensrtipz
-// @version      3.6.20
+// @version      3.6.21
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -702,6 +702,22 @@
                 [150, 500, 1500, 3000].forEach(delay => setTimeout(reapplyInventoryGrid, delay));
             }
         }, 50);
+
+        const setupObserver = new MutationObserver(() => {
+            if (!document.querySelector('.relic-controls')) return;
+            if (document.getElementById('reliquiensrtipz-inline-settings')) {
+                setupObserver.disconnect();
+                return;
+            }
+            if (document.documentElement.dataset.reliquiensrtipzSetupRetry === 'true') return;
+            document.documentElement.dataset.reliquiensrtipzSetupRetry = 'true';
+            setTimeout(() => {
+                document.documentElement.removeAttribute('data-reliquiensrtipz-setup-retry');
+                initRelicGrid();
+            }, 100);
+            setupObserver.disconnect();
+        });
+        setupObserver.observe(document.documentElement, { childList: true, subtree: true });
 
     }
 
