@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UI: Reliquien Standort
 // @namespace    reliquienstandort
-// @version      1.0.11
+// @version      1.0.14
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien%20Standort.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien%20Standort.user.js
 // @description  Bestimmt den besten Standort für eine Reliquie mit Bereich 2, 3 oder 4.
@@ -49,15 +49,24 @@
         const equipped = new Set();
 
         doc.querySelectorAll("#relic_slots .relic-slot.used").forEach(slot => {
-            const link = slot.querySelector(".description-container a[href*='village=']")
-                || slot.querySelector("a[href*='village=']");
-            if (link) {
-                const match = link.href.match(/[?&]village=(\d+)/);
-                if (match) equipped.add(match[1]);
-            }
+            const slotText = slot.textContent.replace(/\s+/g, " ").trim();
+            const locationStart = slotText.indexOf("Standort:");
+            if (locationStart === -1) return;
 
-            const locationMatch = slot.textContent.match(/\((\d+)\|(\d+)\)/);
-            if (locationMatch) equipped.add(`${locationMatch[1]}|${locationMatch[2]}`);
+            const locationText = slotText.slice(locationStart);
+            const locationMatch = locationText.match(/\((\d+)\|(\d+)\)/);
+            if (!locationMatch) return;
+
+            const coordinates = `${locationMatch[1]}|${locationMatch[2]}`;
+            equipped.add(coordinates);
+
+            const locationLink = [...slot.querySelectorAll("a[href*='info_village'][href*='id=']")]
+                .find(link => link.textContent.replace(/\s+/g, " ").trim().includes(`(${coordinates})`));
+
+            if (locationLink) {
+                const villageMatch = locationLink.href.match(/[?&]id=(\d+)/);
+                if (villageMatch) equipped.add(villageMatch[1]);
+            }
         });
 
         return equipped;
@@ -109,13 +118,14 @@
         return count;
     }
 
-    function createVillageLink(village) {
+    function createVillageLink(village, equipped) {
         const url = TribalWars.buildURL("GET", "relic_system", { village: village.id });
         const link = document.createElement("a");
         link.href = url;
         link.target = "_blank";
         link.rel = "noopener";
         link.textContent = `${village.name} (${village.x}|${village.y})`;
+        link.dataset.equipped = equipped.has(village.id) || equipped.has(`${village.x}|${village.y}`) ? "true" : "false";
         return link;
     }
 
@@ -203,9 +213,13 @@
                 opacity: 0.65;
             }
             #reliquienstandort-result {
+                height: 270px;
                 margin-top: 7px;
-                overflow: visible;
+                overflow-y: auto;
+                overflow-x: hidden;
                 line-height: 1.35;
+                scrollbar-width: thin;
+                scrollbar-color: #80613d #f1e3c3;
             }
             #reliquienstandort-result .rs-group {
                 margin-top: 7px;
@@ -227,6 +241,14 @@
             }
             #reliquienstandort-result li + li {
                 margin-top: 2px;
+            }
+            #reliquienstandort-result li.rs-equipped {
+                margin-left: -4px;
+                padding: 2px 4px;
+                border-radius: 4px;
+                background: #b8d89a;
+                box-shadow: inset 3px 0 #5f862f;
+                color: #263318;
             }
             #reliquienstandort-result a {
                 color: #604526;
@@ -285,22 +307,26 @@
                 const villages = await loadOwnVillages();
                 if (!villages.length) throw new Error("Keine eigenen Dörfer gefunden.");
 
+                const equipped = await loadEquippedVillageIds();
+
                 let candidates = villages;
                 if (ignoreCheckbox.checked) {
-                    const equipped = await loadEquippedVillageIds();
                     candidates = villages.filter(village =>
                         !equipped.has(village.id) && !equipped.has(`${village.x}|${village.y}`)
                     );
                     if (!candidates.length) throw new Error("Kein Dorf ohne ausgerüstete Reliquie gefunden.");
                 }
 
-                const rankedVillages = candidates
+                const sortedCandidates = candidates
                     .map(village => ({ village, count: countInRange(village, villages, range) }))
                     .sort((a, b) => b.count - a.count
                         || a.village.y - b.village.y
                         || a.village.x - b.village.x
-                        || a.village.name.localeCompare(b.village.name, "de"))
-                    .slice(0, 15);
+                        || a.village.name.localeCompare(b.village.name, "de"));
+
+                const finalThresholdIndex = Math.min(14, sortedCandidates.length - 1);
+                const finalThresholdCount = sortedCandidates[finalThresholdIndex]?.count;
+                const rankedVillages = sortedCandidates.filter(entry => entry.count >= finalThresholdCount);
 
                 result.replaceChildren();
 
@@ -325,12 +351,16 @@
                     }
 
                     const item = document.createElement("li");
-                    item.appendChild(createVillageLink(entry.village));
+                    if (equipped.has(entry.village.id) || equipped.has(`${entry.village.x}|${entry.village.y}`)) {
+                        item.className = "rs-equipped";
+                    }
+                    item.appendChild(createVillageLink(entry.village, equipped));
                     list.appendChild(item);
                 }
 
                 if (typeof UI?.success === "function") {
-                    UI.success(`Bereich ${range}: ${bestVillages.length} bester Standort${bestVillages.length === 1 ? "" : "e"}.`);
+                    const bestCount = rankedVillages.filter(entry => entry.count === rankedVillages[0].count).length;
+                    UI.success(`Bereich ${range}: ${bestCount} bester Standort${bestCount === 1 ? "" : "e"}.`);
                 }
             } catch (error) {
                 result.textContent = "Fehler: " + error.message;
