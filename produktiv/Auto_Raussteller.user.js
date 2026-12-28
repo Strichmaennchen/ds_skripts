@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.3.9
+// @version      1.4.7
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
-// @description  Stellt Truppen in angegriffenen Dörfern automatisch raus und bricht die Angriffe ab.
+// @description  Setzt eingehende Angriffe als Rausstellunterstützung aus und bricht die Unterstützung rechtzeitig ab.
 // @include      https://*.die-staemme.de/game.php?*
 // @exclude      https://*.die-staemme.de/game.php?*subtype=supports*
 // ==/UserScript==
@@ -16,6 +16,7 @@ $(function () {
     filters: { logic: "and", rules: [] },
     rereadtime: 10,
     frontbuffer: 2,
+    templateGroups: [],
   };
   const storage = localStorage;
   const storagePrefix = "auto_raussteller";
@@ -25,7 +26,7 @@ $(function () {
   let villageGroupsExpiresAt = 0;
   let villageGroupsCacheKey = "";
   let serverClockCache = null;
-  //Speicherfunktionen
+  const evacuationPreparationTimers = new Map();
   function storageGet(key, defaultValue) {
     var value = storage.getItem(storagePrefix + key);
     return value === undefined || value === null ? defaultValue : value;
@@ -47,22 +48,24 @@ $(function () {
     return { date: "", time: "" };
   }
   function getServerNow() {
+    const serverTime = getServerDateTimeText();
+    const date = serverTime.date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const time = serverTime.time.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+    if (date && time) {
+      const serverWall = Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1]), Number(time[1]), Number(time[2]), Number(time[3]));
+      const signature = `${serverTime.date}|${serverTime.time}`;
+      if (!serverClockCache || serverClockCache.signature !== signature) {
+        serverClockCache = { signature, serverWall, localWall: Date.now() };
+      }
+      return serverClockCache.serverWall + (Date.now() - serverClockCache.localWall);
+    }
+
     if (typeof window.Timing?.getCurrentServerTime === "function") {
       const now = Number(window.Timing.getCurrentServerTime());
       if (Number.isFinite(now)) return now;
     }
 
-    const serverTime = getServerDateTimeText();
-    const date = serverTime.date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    const time = serverTime.time.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
-    if (!date || !time) throw new Error("Spielzeit ist nicht verfügbar.");
-
-    const serverWall = Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1]), Number(time[1]), Number(time[2]), Number(time[3]));
-    const signature = `${serverTime.date}|${serverTime.time}`;
-    if (!serverClockCache || serverClockCache.signature !== signature) {
-      serverClockCache = { signature, serverWall, localWall: Date.now() };
-    }
-    return serverClockCache.serverWall + (Date.now() - serverClockCache.localWall);
+    return Date.now();
   }
   storageSet("target_list", storageGet("target_list", JSON.stringify({ 0: { x: 500, y: 500 } })));
   storageSet("config", storageGet("config", JSON.stringify(DEFAULT_CONFIG)));
@@ -86,6 +89,19 @@ $(function () {
   delete config.criticaltime;
   delete config.units;
   delete config.backbuffer;
+
+  if (!Array.isArray(config.templateGroups)) {
+    const legacyTemplate = storageGet("template", "");
+    config.templateGroups = [];
+    if (legacyTemplate) {
+      config.templateGroups.push({
+        name: "Gruppe 1",
+        logic: config.filters?.logic === "or" ? "or" : "and",
+        rules: config.filters?.rules || [],
+        template: legacyTemplate,
+      });
+    }
+  }
   storageSet("config", JSON.stringify(config));
 
   async function loadGroupCatalog() {
@@ -158,7 +174,7 @@ $(function () {
     return villageGroupsPromise;
   }
 
-  add_log("Oberfläche wird initialisiert");
+  add_log("Raussteller gestartet");
   var autoRun = JSON.parse(storageGet("config")).running === "true";
   init_UI();
   if (autoRun) {
@@ -193,26 +209,27 @@ $(function () {
     onTemplateOverview();
   }
   function onTemplateOverview() {
-    $("<button>").attr("type", "button").addClass("btn").text("Für Raussteller benutzen")
-      .insertAfter($("#template_button"))
-      .on("click", function () {
-        const selected = $("#troop_template_list li.selected a").first();
-        const href = selected.attr("href") || "";
-        const id = href.split("#")[1];
-        if (!id) return;
-        storageSet("template", selected.text().trim() + "#" + id);
-        if (UI.SuccessMessage) UI.SuccessMessage("Truppenvorlage für den Raussteller ausgewählt.");
-      });
   }
   function applyTroopSelection(template) {
     if (template) {
       const id = template.slice(template.lastIndexOf("#") + 1);
       try {
-        if (!id || !template.includes("#") || typeof TroopTemplates === "undefined") throw new Error("Vorlage nicht verfügbar");
+        if (!id || !template.includes("#") || typeof TroopTemplates === "undefined") {
+          throw new Error("Die ausgewählte Truppenvorlage ist nicht mehr verfügbar.");
+        }
+
+        const templateEntry = $("#troop_template_list li a").filter(function() {
+          return ($(this).attr("href") || "").split("#")[1] === id;
+        });
+        if (!templateEntry.length) {
+          throw new Error("Die ausgewählte Truppenvorlage wurde gelöscht oder ist nicht mehr verfügbar.");
+        }
+
         TroopTemplates.useTemplate(id);
         return true;
       } catch (error) {
-        UI.ErrorMessage("Raussteller: Truppenvorlage konnte nicht geladen werden.");
+        UI.ErrorMessage("Raussteller abgebrochen: " + error.message);
+        add_log("Raussteller abgebrochen: " + error.message);
         return false;
       }
     }
@@ -222,11 +239,9 @@ $(function () {
     return true;
   }
   function onOverview() {
-    add_log("onOverview");
     const table = $("#incomings_table");
     let current = -1;
     let lastTickError = "";
-    const prepareLeadMs = 15000;
 
     (async function tick() {
       if (!autoRun) {
@@ -240,7 +255,7 @@ $(function () {
             return;
           }
           current = current > 1000 ? 1 : current + 1;
-          add_log("Tick #" + current);
+          add_log("Eintreffende Angriffe werden geprüft: Lauf " + current);
           await readNextIncs();
           deleteOldIncs();
           planAtts();
@@ -250,65 +265,16 @@ $(function () {
             for (let i = 0; i < attacks.length; i++) {
               const plannedAttack = attacks[i];
               if (["sending"].includes(plannedAttack.flag) &&
-                  Date.now() - plannedAttack.statusAt > 120000) {
+                  getServerNow() - plannedAttack.statusAt > 120000) {
                 plannedAttack.flag = "unhandled";
                 delete plannedAttack.statusAt;
               }
-              const schedule = getAttackSchedule(plannedAttack, config);
 
-              if (
-                schedule.launchAt <= getServerNow() + prepareLeadMs &&
-                !["canceled", "sending", "sended", "blocked"].includes(plannedAttack.flag)
-              ) {
-                add_log("Rausstellbefehl wird vorbereitet");
-                const runId = plannedAttack.runId ||
-                  `${villageId}_${plannedAttack.start}_${plannedAttack.inc_id?.[0] || i}`;
-                plannedAttack.runId = runId;
-                const timestamp = JSON.parse(storageGet("timestamp"));
-                timestamp[runId] = {
-                  villageId,
-                  koords: { x: plannedAttack.koords.x, y: plannedAttack.koords.y },
-                  start: schedule.launchAt + config.frontbuffer * 1000,
-                  cancel: schedule.cancelAt,
-                  returnAt: schedule.returnAt,
-                };
-                storageSet("timestamp", JSON.stringify(timestamp));
-
-                // if UV
-                let uv = "";
-                if (getPageAttribute("t") != "0") {
-                  uv = "t=" + getPageAttribute("t") + "&";
-                }
-
-                const link =
-                  "/game.php?" +
-                  uv +
-                  "village=" +
-                  villageId +
-                  "&screen=place&x=" +
-                  encodeURIComponent(plannedAttack.koords.x) +
-                  "&y=" +
-                  encodeURIComponent(plannedAttack.koords.y) +
-                  "&raus=" + encodeURIComponent(runId);
-
-                const win = window.open(link, "_blank");
-                if (!win) {
-                  if (plannedAttack.flag !== "blocked") {
-                    window.alert("Popup blocked! Could not open tab. Please allow popups for this website.");
-                  }
-                  plannedAttack.flag = "blocked";
-                  add_log("Popup blockiert: Platz-Seite wird erneut versucht");
-                } else {
-                  plannedAttack.flag = "sending";
-                  plannedAttack.statusAt = Date.now();
-                  plannedAttack.cancelAt = schedule.cancelAt;
-                  plannedAttack.returnAt = schedule.returnAt;
-                }
-              }
+              scheduleEvacuationPreparation(villageId, plannedAttack, config, i);
             }
           }
           storageSet("planned_atts", JSON.stringify(plannedAttacks));
-          add_log_object("Geplante Rausstellaktionen aktualisiert", formatPlannedAttacks(plannedAttacks));
+          add_log_object("Geplante Rausstellbefehle aktualisiert", formatPlannedAttacks(plannedAttacks));
           updateRausstellerHeader();
           lastTickError = "";
       } catch (e) {
@@ -333,23 +299,111 @@ $(function () {
     const serverTime = getServerDateTimeText().time || $("#serverTime").text().trim();
     tableHeader.text(baseText + (serverTime ? ` zuletzt aktualisiert: ${serverTime}` : ""));
   }
+
+  function prepareEvacuation(villageId, plannedAttack, config, i) {
+    const schedule = getAttackSchedule(plannedAttack, config);
+    const runId = plannedAttack.runId ||
+      `${villageId}_${plannedAttack.start}_${plannedAttack.inc_id?.[0] || i}`;
+    plannedAttack.runId = runId;
+
+    const timestamp = JSON.parse(storageGet("timestamp"));
+    timestamp[runId] = {
+      villageId,
+      koords: { x: plannedAttack.koords.x, y: plannedAttack.koords.y },
+      start: schedule.launchAt + config.frontbuffer * 1000,
+      cancel: schedule.cancelAt,
+      returnAt: schedule.returnAt,
+    };
+    storageSet("timestamp", JSON.stringify(timestamp));
+
+    let uv = "";
+    if (getPageAttribute("t") != "0") {
+      uv = "t=" + getPageAttribute("t") + "&";
+    }
+
+    const link =
+      "/game.php?" + uv +
+      "village=" + villageId +
+      "&screen=place&x=" + encodeURIComponent(plannedAttack.koords.x) +
+      "&y=" + encodeURIComponent(plannedAttack.koords.y) +
+      "&raus=" + encodeURIComponent(runId);
+
+    add_log("Rausstellunterstützung wird vorbereitet");
+    const win = window.open(link, "_blank");
+    if (!win) {
+      if (plannedAttack.flag !== "blocked") {
+        window.alert("Popup blocked! Could not open tab. Please allow popups for this website.");
+      }
+      plannedAttack.flag = "blocked";
+      plannedAttack.statusAt = getServerNow();
+      add_log("Popup blockiert: Platz-Seite wird erneut versucht");
+    } else {
+      plannedAttack.flag = "sending";
+      plannedAttack.statusAt = getServerNow();
+      plannedAttack.cancelAt = schedule.cancelAt;
+      plannedAttack.returnAt = schedule.returnAt;
+    }
+
+    const plannedAttacks = JSON.parse(storageGet("planned_atts") || "{}");
+    for (const attacks of Object.values(plannedAttacks)) {
+      const storedAttack = attacks.find(attack => attack.runId === runId);
+      if (storedAttack) {
+        Object.assign(storedAttack, plannedAttack);
+        break;
+      }
+    }
+    storageSet("planned_atts", JSON.stringify(plannedAttacks));
+  }
+
+  function scheduleEvacuationPreparation(villageId, plannedAttack, config, i) {
+    if (["canceled", "sending", "sended"].includes(plannedAttack.flag)) return;
+
+    const schedule = getAttackSchedule(plannedAttack, config);
+    const runId = plannedAttack.runId ||
+      `${villageId}_${plannedAttack.start}_${plannedAttack.inc_id?.[0] || i}`;
+    plannedAttack.runId = runId;
+
+    const timerKey = `${runId}_${schedule.launchAt}_${plannedAttack.koords.x}_${plannedAttack.koords.y}`;
+    if (evacuationPreparationTimers.has(timerKey)) return;
+
+    const prepareAt = schedule.launchAt - 15000;
+    const delay = prepareAt - getServerNow();
+
+    if (delay <= 0) {
+      prepareEvacuation(villageId, plannedAttack, config, i);
+      if (plannedAttack.flag === "blocked") {
+        const retryDelay = 1000;
+        evacuationPreparationTimers.set(timerKey, setTimeout(() => {
+          evacuationPreparationTimers.delete(timerKey);
+          scheduleEvacuationPreparation(villageId, plannedAttack, config, i);
+        }, retryDelay));
+      }
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      evacuationPreparationTimers.delete(timerKey);
+      const latest = getPlannedAttack(runId);
+      if (!latest || ["canceled", "sending", "sended"].includes(latest.flag)) return;
+      prepareEvacuation(villageId, latest, config, i);
+    }, delay);
+
+    evacuationPreparationTimers.set(timerKey, timer);
+  }
   function onPlaceSend() {
-    //TODO unterscheidung alle, keine, einige truppen
-    add_log("Alle Truppen für die Rausstellung werden vorbereitet");
-    // Mark this specific window/tab as being used for an automated evacuation
-    // We use a query parameter in the URL which is preserved on form submission to the next page
+    add_log("Rausstellunterstützung wird auf der Platz-Seite vorbereitet");
+    // Diese Session-Marker verhindern, dass manuelle Bestätigungsseiten als Rausstellung ausgeführt werden.
     const currentUrl = new URL(window.location.href);
         const runId = currentUrl.searchParams.get("raus");
         if (!runId) {
-         // Should normally be there from the window.open call, but just in case
-         add_log("Rausstellung ignoriert: Run-ID fehlt");
+         add_log("Rausstellunterstützung ignoriert: Run-ID fehlt");
          return;
     }
     const villageId = getPageAttribute("village");
     const timestamps = JSON.parse(storageGet("timestamp"));
     const timestamp = timestamps[runId] || timestamps[villageId];
     if (!timestamp || timestamp.start == null) {
-      add_log("Rausstellung ignoriert: Keine Abschickzeit vorhanden");
+      add_log("Rausstellunterstützung ignoriert: Keine Abschickzeit vorhanden");
       return;
     }
 
@@ -363,7 +417,7 @@ $(function () {
       const villageAttacks = plannedAttacks[villageId] || [];
       const index = villageAttacks.findIndex(attack => attack.runId === runId);
       if (index < 0) {
-        add_log("Rausstellung ignoriert: Geplante Aktion nicht mehr vorhanden");
+        add_log("Rausstellunterstützung ignoriert: Geplanter Befehl nicht mehr vorhanden");
         return;
       }
       const previous = villageAttacks[index - 1];
@@ -379,7 +433,13 @@ $(function () {
       }
       sessionStorage.removeItem(refreshKey);
 
-      if (!applyTroopSelection(storageGet("template", ""))) return;
+      const plannedTemplate = plannedAttack?.template || storageGet("template", "");
+      if (!applyTroopSelection(plannedTemplate)) {
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.delete("raus");
+        window.history.replaceState({}, "", currentUrl);
+        return;
+      }
 
       const timestampTarget = JSON.parse(storageGet("timestamp"))[runId];
       const plannedAttacksAfterPrepare = JSON.parse(storageGet("planned_atts"));
@@ -398,14 +458,14 @@ $(function () {
         $("#inputy").val(String(timestampTarget.koords.y)).trigger("change");
       }
 
-      updatePlannedAttack(runId, { flag: "sending", statusAt: Date.now() });
+      updatePlannedAttack(runId, { flag: "sending", statusAt: getServerNow() });
       setTimeout(function () {
         if (!getPlannedAttack(runId)) return;
         const supportButton = $("#target_support");
         if (supportButton.length) {
           supportButton.click();
         } else {
-          add_log("Support-Knopf nicht gefunden: Ein erneuter Versuch folgt");
+          add_log("Unterstützungsknopf nicht gefunden: Ein erneuter Versuch folgt");
           setTimeout(() => {
             if (getPlannedAttack(runId)) $("#target_support").click();
           }, 1000);
@@ -452,10 +512,10 @@ $(function () {
     const isScriptRun = sessionStorage.getItem(runSessionKey) === "true" ||
       sessionStorage.getItem(villageSessionKey) === "true";
     if (!isScriptRun) {
-         add_log("Abschicken ignoriert: Keine Skript-Session vorhanden");
+         add_log("Rausstellunterstützung ignoriert: Kein aktiver Rausstellkontext vorhanden");
          return;
     }
-    // IMMEDIATE CLEANUP so subsequent manual actions in this tab don't trigger it
+    // Session-Marker sofort entfernen, damit manuelle Aktionen in diesem Tab nicht als Rausstellung gelten.
     sessionStorage.removeItem(runSessionKey);
     sessionStorage.removeItem(villageSessionKey);
     sessionStorage.removeItem(pendingKey);
@@ -464,14 +524,13 @@ $(function () {
     const timestamps = JSON.parse(storageGet("timestamp"));
     const timestamp = timestamps[runId] || timestamps[villageId];
     if (!timestamp || timestamp.start == null || timestamp.cancel == null) {
-      add_log("Abschicken ignoriert: Keine geplanten Zeitwerte vorhanden");
-      //abbruch
+      add_log("Rausstellunterstützung ignoriert: Keine geplanten Zeitwerte vorhanden");
       return;
     }
 
     delete timestamps[runId];
     storageSet("timestamp", JSON.stringify(timestamps));
-    // Fixed: Don't abort if late. Just send immediately.
+    // Bei verspäteter Ausführung wird die Unterstützung sofort abgeschickt.
     const attackName = "Raus_TS:" + timestamp.cancel;
     const form = $("#command-data-form");
     $("th a", form).first().click();
@@ -484,43 +543,42 @@ $(function () {
     $("<div>")
         .attr("class", "error_box")
         .attr("id", "raussteller_timer")
-        .text("Angriff wird in Kürze abgeschickt...")
+        .text("Rausstellunterstützung wird in Kürze abgeschickt...")
         .insertBefore($("#command-data-form"));
 
     waitToSend();
     function waitToSend() {
       if (runId !== "1" && !getPlannedAttack(runId)) return;
       var timeLeft = timestamp.start - getServerNow();
-      // Wir ziehen den Frontbuffer ab, da wir senden, sobald timeLeft <= frontbuffer ist.
-      // Das ist der Moment, wo wir klicken.
+      // Der Frontbuffer bestimmt, wie früh vor der geplanten Abschickzeit geklickt wird.
       var timeUntilClick = timeLeft - (config.frontbuffer * 1000);
 
       if (timeLeft > config.frontbuffer * 1000) {
         var secondsLeft = Math.ceil(timeUntilClick / 1000);
-        $("#raussteller_timer").text("Angriff wird in ca. " + secondsLeft + " Sekunden abgeschickt. Fenster nicht schließen!");
+        $("#raussteller_timer").text("Rausstellunterstützung wird in ca. " + secondsLeft + " Sekunden abgeschickt. Fenster nicht schließen!");
 
         add_log(
-          "Waiting... starttime: " +
+          "Rausstellunterstützung wartet: Abschickzeit: " +
             timestamp.start +
             ", dif: " +
+            "; verbleibende Zeit: " +
             (timestamp.start - getServerNow())
         );
         setTimeout(function () {
           waitToSend();
         }, Math.min(timeUntilClick, 100));
       } else {
-        //Zeit ist ready
-        $("#raussteller_timer").text("Angriff wird jetzt abgeschickt!");
+        $("#raussteller_timer").text("Rausstellunterstützung wird jetzt abgeschickt!");
         var btn = $("#troop_confirm_submit");
         const markAsSended = () => updatePlannedAttack(runId, {
           flag: "sended",
-          statusAt: Date.now(),
+          statusAt: getServerNow(),
         });
         if (btn.length > 0) {
             markAsSended();
             btn.click();
         } else {
-            add_log("Absende-Knopf nicht gefunden");
+            add_log("Bestätigungs-Knopf für die Rausstellunterstützung nicht gefunden");
             setTimeout(function() {
               if (runId !== "1" && !getPlannedAttack(runId)) return;
               markAsSended();
@@ -566,21 +624,21 @@ $(function () {
         getServerDateTimeText().date, getServerDateTimeText().time, getServerNow()
       );
       if (sentAt === null) {
-        UI.ErrorMessage("Raussteller: Abschickzeit konnte nicht aus dem Befehl gelesen werden. Bitte Befehl manuell abbrechen.");
+        UI.ErrorMessage("Raussteller: Abschickzeit der Rausstellunterstützung konnte nicht aus dem Befehl gelesen werden. Bitte manuell abbrechen.");
         return;
       }
       updatePlannedAttack(runId, {
         flag: "sended",
         sentAt,
-        confirmedAt: Date.now(),
-        statusAt: Date.now(),
+        confirmedAt: getServerNow(),
+        statusAt: getServerNow(),
       });
       planAtts();
       const waitToCancel = () => {
         const attack = getPlannedAttack(runId);
         const config = JSON.parse(storageGet("config"));
         const cancelAt = attack ? getAttackSchedule(attack, config).cancelAt : originalCancelAt;
-        const cancelMessage = `Fenster nicht schließen! Dieser Angriff wird durch Auto_Raussteller um ${formatServerDateTime(cancelAt)} abgebrochen.`;
+        const cancelMessage = `Fenster nicht schließen! Diese Rausstellunterstützung wird durch Auto_Raussteller um ${formatServerDateTime(cancelAt)} abgebrochen.`;
         $(".raussteller-cancel-warning").remove();
         table.prepend(
           $("<div>")
@@ -609,7 +667,7 @@ $(function () {
       table.prepend(
         $("<div>")
           .attr("class", "error_box raussteller-cancel-warning")
-          .text(`Fenster nicht schließen! Dieser Angriff wird durch Auto_Raussteller um ${formatServerDateTime(fallbackCancelAt)} abgebrochen.`)
+          .text(`Fenster nicht schließen! Diese Rausstellunterstützung wird durch Auto_Raussteller um ${formatServerDateTime(fallbackCancelAt)} abgebrochen.`)
       );
     }
   }
@@ -647,6 +705,49 @@ $(function () {
     return filterSettings.logic === "or" ? results.some(Boolean) : results.every(Boolean);
   }
 
+  function ruleMatchesAttack(rule, attackName, villageId, villageGroups) {
+    if (!rule || String(rule.value || "").trim() === "") return false;
+
+    if (rule.field === "text") {
+      const value = String(rule.value || "").trim().toLowerCase();
+      const normalizedName = String(attackName || "").trim().toLowerCase();
+      if (rule.operator === "contains") return normalizedName.includes(value);
+      if (rule.operator === "not_contains") return !normalizedName.includes(value);
+      return false;
+    }
+
+    if (rule.field === "group") {
+      if (!villageGroups) return false;
+      const villageIsInGroup = villageGroups.has(String(rule.value));
+      if (rule.operator === "in") return villageIsInGroup;
+      if (rule.operator === "not_in") return !villageIsInGroup;
+    }
+
+    return false;
+  }
+
+  function resolveTemplateForAttack(attackName, villageId, templateGroups, groupData) {
+    const villageGroups = groupData?.groupIdsByVillage.get(String(villageId)) || new Set();
+
+    for (const templateGroup of templateGroups || []) {
+      if (!templateGroup.template) continue;
+      const rules = (templateGroup.rules || []).filter(rule =>
+        String(rule.value || "").trim() !== ""
+      );
+
+      if (!rules.length) return templateGroup.template;
+
+      const results = rules.map(rule => ruleMatchesAttack(rule, attackName, villageId, villageGroups));
+      const matches = templateGroup.logic === "or"
+        ? results.some(Boolean)
+        : results.every(Boolean);
+
+      if (matches) return templateGroup.template;
+    }
+
+    return "";
+  }
+
   async function readNextIncs() {
     const table = $("#incomings_table");
     if (!table[0]) return;
@@ -660,13 +761,16 @@ $(function () {
       : -1;
     if (arrivalIndex < 0) throw new Error("Ankunftsspalte nicht gefunden.");
     const config = JSON.parse(storageGet("config"));
-    const needsGroups = config.filters.rules.some(rule => rule.field === "group");
+    const needsGroups = (config.templateGroups || []).some(templateGroup =>
+      (templateGroup.rules || []).some(rule => rule.field === "group")
+    );
     let groupData = null;
     const incomingAttacks = [];
     const targetCoordsSeen = [];
     if (needsGroups) {
       try {
-        groupData = await loadVillageGroups(config.filters.rules);
+        const groupRules = (config.templateGroups || []).flatMap(templateGroup => templateGroup.rules || []);
+        groupData = await loadVillageGroups(groupRules);
       } catch (error) {
         add_log("Gruppenfilter konnten nicht ausgewertet werden: " + error.message);
       }
@@ -678,8 +782,10 @@ $(function () {
       if (!row.classList.contains("nowrap")) continue;
       const attackName = getAttackName(row);
       const villageId = getVillageID(row);
-      if (!matchesFilters(attackName, villageId, config.filters, groupData)) {
-        add_log(`Eingehender Angriff passt nicht zu den Filtern: ${attackName}`);
+      const resolvedTemplate = resolveTemplateForAttack(attackName, villageId, config.templateGroups, groupData);
+      if (!resolvedTemplate) {
+        add_log(`Eingehender Angriff passt zu keiner Vorlagengruppe: ${attackName}`);
+        markRausstellerFilterIgnored(row);
         continue;
       }
 
@@ -727,8 +833,12 @@ $(function () {
         setRausstellerTooltip(rausstellerIcon, `Wird um ${formatServerTime(launchTime)} rausgestellt`);
         iconContainer.children().first().after(rausstellerIcon);
       } else {
+        const existingIcon = firstCell.find(".raussteller-icon");
+        existingIcon
+          .removeClass("raussteller-icon-filtered")
+          .addClass("raussteller-icon-normal");
         setRausstellerTooltip(
-          firstCell.find(".raussteller-icon"),
+          existingIcon,
           `Wird um ${formatServerTime(timestamp - (config.frontbuffer * 1000))} rausgestellt`
         );
       }
@@ -738,6 +848,7 @@ $(function () {
       incs[getIncID(row)] = {
         village_id: villageId,
         koords: targetCoords,
+        template: resolvedTemplate,
         timestamp,
       };
       storageSet("incs", JSON.stringify(incs));
@@ -769,7 +880,7 @@ $(function () {
     return arrivalWall - serverWall + Math.floor(serverNow / 1000) * 1000;
   }
   function deleteOldIncs() {
-    //löscht Incs, die beriets abgelaufen sind.
+    // Entfernt eingehende Angriffe und geplante Rausstellbefehle nach Ablauf.
     const now = getServerNow();
     const incs = JSON.parse(storageGet("incs"));
 
@@ -795,7 +906,7 @@ $(function () {
           : (Number.isFinite(Number(attack.end)) ? Number(attack.end) : Number(attack.start));
         if (expirationAt + 5000 < now) {
           counter++;
-          add_log_object("Veraltete Rausstellaktion entfernt", {
+          add_log_object("Veraltete Rausstellunterstützung entfernt", {
             villageId,
             attackIds: attack.inc_id || [],
             status: formatAttackStatus(attack.flag),
@@ -818,6 +929,26 @@ $(function () {
     icon.attr("data-title", text);
     icon.removeAttr("aria-label");
     UI.ToolTip(icon);
+  }
+
+  function markRausstellerFilterIgnored(row) {
+    const firstCell = $("td", row).first();
+    const existingIcon = firstCell.find(".raussteller-icon");
+    if (existingIcon.length) {
+      existingIcon
+        .removeClass("raussteller-icon-normal")
+        .addClass("raussteller-icon-filtered")
+        .text("🧤");
+      setRausstellerTooltip(existingIcon, "Durch Filter ignoriert, wird nicht rausgestellt");
+      return;
+    }
+
+    const iconContainer = $(".icon-container", firstCell);
+    if (!iconContainer.length) return;
+
+    const ignoredIcon = $('<span class="raussteller-icon raussteller-icon-filtered" style="font-size: 18px;">🧤</span>');
+    setRausstellerTooltip(ignoredIcon, "Durch Filter ignoriert, wird nicht rausgestellt");
+    iconContainer.children().first().after(ignoredIcon);
   }
   function formatServerTime(timestamp) {
     if (!Number.isFinite(Number(timestamp))) return "unbekannte Zeit";
@@ -848,6 +979,7 @@ $(function () {
         output.push({
           villageId,
           targetCoords: attack.koords ? `${attack.koords.x}|${attack.koords.y}` : "Nicht verfügbar",
+          template: attack.template || "Standardvorlage",
           arrivalAt: Number.isFinite(Number(attack.start)) ? formatServerDateTime(attack.start) : "unbekannte Zeit",
           launchAt: Number.isFinite(Number(attack.launchAt ?? attack.start)) ? formatServerDateTime(attack.launchAt ?? attack.start) : "unbekannte Zeit",
           cancelAt: Number.isFinite(Number(attack.cancelAt)) ? formatServerDateTime(attack.cancelAt) : "unbekannte Zeit",
@@ -879,6 +1011,11 @@ $(function () {
 
       const icon = $("td", row).first().find(".raussteller-icon");
       if (!icon.length) return;
+
+      if (icon.hasClass("raussteller-icon-filtered")) {
+        setRausstellerTooltip(icon, "Durch Filter ignoriert, wird nicht rausgestellt");
+        return;
+      }
 
       if (!attack) {
         setRausstellerTooltip(icon, "Wird um unbekannte Zeit rausgestellt");
@@ -971,6 +1108,7 @@ $(function () {
 
       villageAttacks.push({
         koords: inc.koords,
+        template: inc.template || storageGet("template", ""),
         start: Number(inc.timestamp),
         end: Number(inc.timestamp),
         launchAt: Number(inc.timestamp) - puffer,
@@ -999,6 +1137,11 @@ $(function () {
         }
 
         if (previous.flag === "canceled") {
+          batches.push(attack);
+          continue;
+        }
+
+        if (previous.template !== attack.template) {
           batches.push(attack);
           continue;
         }
@@ -1058,12 +1201,12 @@ $(function () {
   function getVillageKoords(row) {
     var cell = $("td", row).eq(1);
     var text = $("a", cell).text();
-    // Try to find coords in format (XXX|YYY)
+    // Koordinaten bevorzugt im Format (XXX|YYY) lesen
     var match = text.match(/\((\d+)\|(\d+)\)/);
     if (match) {
         return { "x": parseInt(match[1]), "y": parseInt(match[2]) };
     }
-    // Fallback to old method if no match found (less robust)
+    // Fallback, falls die sichtbare Koordinatenform anders aufgebaut ist
     var tab = text.match(/\w+/g);
     if (!tab || tab.length < 3) {
         add_log("Dorfkoordinaten konnten nicht gelesen werden: " + text);
@@ -1084,7 +1227,7 @@ $(function () {
     return id;
   }
   function init_UI() {
-    //create UI_link
+    // Menüeintrag der Raussteller-Oberfläche
     var option_link = $("<a>")
       .attr("href", "#")
       .attr("id", "option_link")
@@ -1101,7 +1244,7 @@ $(function () {
       $("<td>").attr("class", "menu-item").append(option_link)
     );
 
-    //options popup
+    // Einstellungsdialog
     var settingsDivVisible = false;
     var overlay = $("<div>").addClass("raussteller-overlay")
       .css({
@@ -1159,7 +1302,7 @@ $(function () {
       .raussteller-filter-editor { display: grid; gap: 6px; }
       .raussteller-filter-editor > :empty { display: none; }
       .raussteller-filter-header, .raussteller-filter-row {
-        display: grid; grid-template-columns: minmax(100px, 1fr) minmax(130px, 1.3fr) minmax(120px, 1.2fr) 32px;
+        display: grid; grid-template-columns: minmax(100px, 1fr) minmax(130px, 1.3fr) minmax(120px, 1.2fr) minmax(150px, 1.2fr) 32px;
         gap: 6px; align-items: center; padding: 6px;
       }
       .raussteller-filter-header { font-weight: bold; border-bottom: 1px solid #ad8b60; }
@@ -1168,14 +1311,39 @@ $(function () {
       .raussteller-filter-row .input { width: 100%; min-width: 0; }
       .raussteller-filter-row button { width: 32px; }
       .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .raussteller-template-groups { display: grid; gap: 8px; }
+      .raussteller-template-group-card { border: 1px solid #ad8b60; background: rgba(255,255,255,.22); padding: 8px; }
+      .raussteller-template-group-header { display: grid; grid-template-columns: 82px minmax(100px, 1fr) minmax(150px, 1fr) minmax(150px, 1fr) 32px 32px 32px; gap: 6px; align-items: center; margin-bottom: 8px; }
+      .raussteller-template-rules { display: grid; gap: 5px; }
+      .raussteller-template-rule { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(130px, 1fr) minmax(150px, 1.2fr) 32px; gap: 6px; align-items: center; }
+      .raussteller-template-groups-editor { display: grid; gap: 8px; }
+      @media (max-width: 600px) {
+        .raussteller-template-group-header { grid-template-columns: 70px minmax(0, 1fr) 32px 32px 32px; }
+        .raussteller-template-group-header .raussteller-template-template-select { grid-column: 1 / 4; }
+        .raussteller-template-rule { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; }
+      }
+      .raussteller-icon-filtered { position: relative; display: inline-block; }
+      .raussteller-icon-filtered::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 52%;
+        height: 2px;
+        background: #d32f2f;
+        transform: rotate(-45deg);
+        transform-origin: center;
+        pointer-events: none;
+      }
       @media (max-width: 600px) {
         .raussteller-filter-header { display: none; }
         .raussteller-filter-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; }
         .raussteller-filter-row .raussteller-filter-value { grid-column: 1 / 3; }
+        .raussteller-filter-row .raussteller-filter-template { grid-column: 1 / 3; }
         .raussteller-filter-row button { grid-column: 3; grid-row: 1 / 3; }
       }
     `).appendTo(document.head);
-    //Body
+    // Dialoginhalt
     var settingsTable = $("<table>").addClass("vis").css({ width: "100%" }).appendTo(settingsDiv);
     function addRow(desc, content) {
       $("<tr>")
@@ -1236,122 +1404,236 @@ $(function () {
         const target = JSON.parse(storageGet("target_list"))["0"];
         $(this).val(`${target.x}|${target.y}`).attr("aria-invalid", "false");
       });
-    const filterSettings = JSON.parse(storageGet("config")).filters;
-    const filterRows = $("<div>");
-    const filterStatus = $("<span>").css({ display: "block", "margin-top": "4px" });
-    const legacyFilterWarning = $("<span>").css({ color: "#8b241a" });
-    const filterLogic = $("<select>").addClass("input").attr("aria-label", "Verknüpfung der Bedingungen").append(
-      $("<option>").val("and").text("Alle Bedingungen erfüllen (UND)"),
-      $("<option>").val("or").text("Mindestens eine Bedingung erfüllen (ODER)")
-    ).val(filterSettings.logic).on("change", function() {
-      filterSettings.logic = $(this).val();
-      saveFilters();
-    });
-    let availableGroups = null;
+    let templateCatalog = [];
+    let templateGroups = JSON.parse(storageGet("config")).templateGroups || [];
+    let availableVillageGroups = null;
 
-    function saveFilters() {
+    async function loadTemplateCatalogLive() {
+      const url = TribalWars.buildURL("GET", "place", { mode: "templates" });
+      const response = await fetch(url, { credentials: "include" });
+      if (!response.ok) throw new Error("Truppenvorlagen konnten nicht geladen werden.");
+
+      const html = await response.text();
+      const documentFragment = new DOMParser().parseFromString(html, "text/html");
+      const catalog = [];
+
+      documentFragment.querySelectorAll("#troop_template_list li").forEach(item => {
+        const link = item.querySelector("a");
+        const href = link?.getAttribute("href") || "";
+        const id = href.includes("#") ? href.split("#")[1] : "";
+        const name = link?.textContent?.trim() || "";
+        if (id && name) catalog.push({ name, template: `${name}#${id}` });
+      });
+
+      templateCatalog = catalog;
+
+      const validTemplateIds = new Set(catalog.map(item => item.template));
+      let removedTemplates = 0;
+      for (const templateGroup of templateGroups) {
+        if (templateGroup.template && !validTemplateIds.has(templateGroup.template)) {
+          templateGroup.template = "";
+          removedTemplates++;
+        }
+      }
+      if (removedTemplates > 0) {
+        saveTemplateGroups();
+        UI.ErrorMessage(`${removedTemplates} gespeicherte Truppenvorlage(n) ist/sind nicht mehr vorhanden. Bitte neu auswählen.`);
+      }
+
+      return catalog;
+    }
+    const templateGroupEditor = $("<div>").addClass("raussteller-template-groups");
+
+    function saveTemplateGroups() {
       const currentConfig = JSON.parse(storageGet("config"));
-      currentConfig.filters = filterSettings;
+      currentConfig.templateGroups = templateGroups;
       storageSet("config", JSON.stringify(currentConfig));
     }
 
-    function renderFilterRules() {
-      filterRows.empty();
-      legacyFilterWarning.text(filterSettings.rules.some(rule =>
-        !(rule.field === "text" ? ["contains", "not_contains"] : rule.field === "group" ? ["in", "not_in"] : []).includes(rule.operator)
-      ) ? "Nicht unterstützte Bedingungen bitte ändern oder entfernen; bis dahin werden keine Angriffe berücksichtigt." : "");
-      filterSettings.rules.forEach((rule, index) => {
-        const row = $("<div>").addClass("raussteller-filter-row");
-        const field = $("<select>").addClass("input")
-          .append($("<option>").val("text").text("Angriffsname"), $("<option>").val("group").text("Dorfgruppe"))
-          .val(rule.field || "text");
-        const operators = rule.field === "group"
-          ? [["in", "Ist in Gruppe"], ["not_in", "Ist nicht in Gruppe"]]
-          : [["contains", "enthält Text"], ["not_contains", "enthält Text nicht"]];
-        const operator = $("<select>").addClass("input").attr("aria-label", "Bedingung");
-        if (!operators.some(([value]) => value === rule.operator)) {
-          operator.append($("<option>").val("").text("Bedingung wählen").prop("disabled", true));
-        }
-        operators.forEach(([value, label]) => operator.append($("<option>").val(value).text(label)));
-        operator.val(operators.some(([value]) => value === rule.operator) ? rule.operator : "");
-
-        let valueControl = $("<span>");
-        if (["contains", "not_contains"].includes(rule.operator)) {
-          valueControl = $("<input>").attr("type", "text").addClass("input").attr("aria-label", "Suchtext").attr("placeholder", "Suchtext").val(rule.value || "");
-        } else if (["in", "not_in"].includes(rule.operator)) {
-          valueControl = $("<select>").addClass("input").attr("aria-label", "Dorfgruppe auswählen");
-          valueControl.append($("<option>").val("").text(availableGroups ? "Gruppe wählen" : "Gruppen werden geladen…"));
-          (availableGroups || []).forEach(group => valueControl.append($("<option>").val(group.id).text(group.name)));
-          valueControl.val(rule.value || "");
-        }
-
-        field.on("change", function() {
-          rule.field = $(this).val();
-          rule.operator = rule.field === "group" ? "in" : "contains";
-          rule.value = "";
-          saveFilters();
-          renderFilterRules();
-          if (rule.field === "group") loadGroupsForFilter();
-        });
-        operator.on("change", function() {
-          rule.operator = $(this).val();
-          if (["contains", "not_contains", "in", "not_in"].includes(rule.operator)) rule.value = rule.value || "";
-          else delete rule.value;
-          saveFilters();
-          renderFilterRules();
-          if (["in", "not_in"].includes(rule.operator)) loadGroupsForFilter();
-        });
-        valueControl.on("input change", function() {
-          rule.value = $(this).val();
-          saveFilters();
-        });
-        const remove = $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Bedingung entfernen").attr("title", "Bedingung entfernen").text("−")
-          .on("click", function() {
-            filterSettings.rules.splice(index, 1);
-            saveFilters();
-            renderFilterRules();
-          });
-        row.append(field.attr("aria-label", "Merkmal"), operator, valueControl.addClass("raussteller-filter-value"), remove).appendTo(filterRows);
-      });
-      if (!filterSettings.rules.length) filterRows.append($("<span>").text("Keine Filter aktiv; alle Angriffe werden berücksichtigt."));
-    }
-
-    function loadGroupsForFilter() {
-      if (availableGroups) return;
-      filterStatus.text("Gruppen werden geladen…");
-      loadGroupCatalog().then(groups => {
-        availableGroups = groups.filter(group =>
+    function loadAvailableVillageGroups() {
+      if (availableVillageGroups) return Promise.resolve(availableVillageGroups);
+      return loadGroupCatalog().then(groups => {
+        availableVillageGroups = groups.filter(group =>
           !/ungrouped|no group|ohne gruppe|keine gruppe/i.test(`${group.type} ${group.name}`) &&
           !/^(all|alle|all villages|alle dörfer)$/i.test(group.name.trim()) && group.id !== "0"
         );
-        filterStatus.text(availableGroups.length ? "" : "Keine Dorfgruppen gefunden.");
-        renderFilterRules();
-      }).catch(() => {
-        filterStatus.text("Gruppenliste nicht verfügbar; Gruppenfilter greifen nicht.");
+        return availableVillageGroups;
       });
     }
 
-    const addFilterButton = $("<button>").attr("type", "button").addClass("btn").text("+ Bedingung")
-      .on("click", function() {
-        filterSettings.rules.push({ field: "text", operator: "contains", value: "" });
-        saveFilters();
-        renderFilterRules();
+    function renderTemplateGroups() {
+      templateGroupEditor.empty();
+
+      templateGroups.forEach((templateGroup, groupIndex) => {
+        templateGroup.rules = templateGroup.rules || [];
+        templateGroup.logic = templateGroup.logic === "or" ? "or" : "and";
+
+        const card = $("<div>").addClass("raussteller-template-group-card");
+        const header = $("<div>").addClass("raussteller-template-group-header");
+        const priority = $("<strong>").text(`${groupIndex + 1}. Gruppe`);
+
+        const nameInput = $("<input>").attr("type", "text").addClass("input").attr("aria-label", "Gruppenname").val(templateGroup.name || `Gruppe ${groupIndex + 1}`)
+          .on("input", function() {
+            templateGroup.name = $(this).val();
+            saveTemplateGroups();
+          });
+
+        const logicSelect = $("<select>").addClass("input").attr("aria-label", "Bedingungsverknüpfung").append(
+          $("<option>").val("and").text("Alle Bedingungen (UND)"),
+          $("<option>").val("or").text("Mindestens eine (ODER)")
+        ).val(templateGroup.logic).on("change", function() {
+          templateGroup.logic = $(this).val();
+          saveTemplateGroups();
+        });
+
+        const templateSelect = $("<select>").addClass("input raussteller-template-template-select").attr("aria-label", "Rausstellvorlage");
+        templateSelect.append($("<option>").val("").text("Vorlage auswählen"));
+        templateCatalog.forEach(item => templateSelect.append($("<option>").val(item.template).text(item.name)));
+        templateSelect.val(templateGroup.template || "").on("change", function() {
+          templateGroup.template = $(this).val() || "";
+          saveTemplateGroups();
+        });
+
+        const upButton = $("<button>").attr("type", "button").addClass("btn").text("▲").attr("title", "Priorität erhöhen").on("click", function() {
+          if (groupIndex === 0) return;
+          [templateGroups[groupIndex - 1], templateGroups[groupIndex]] = [templateGroups[groupIndex], templateGroups[groupIndex - 1]];
+          saveTemplateGroups();
+          renderTemplateGroups();
+        });
+        const downButton = $("<button>").attr("type", "button").addClass("btn").text("▼").attr("title", "Priorität verringern").on("click", function() {
+          if (groupIndex >= templateGroups.length - 1) return;
+          [templateGroups[groupIndex], templateGroups[groupIndex + 1]] = [templateGroups[groupIndex + 1], templateGroups[groupIndex]];
+          saveTemplateGroups();
+          renderTemplateGroups();
+        });
+        const removeButton = $("<button>").attr("type", "button").addClass("btn").text("−").attr("title", "Gruppe entfernen").on("click", function() {
+          templateGroups.splice(groupIndex, 1);
+          saveTemplateGroups();
+          renderTemplateGroups();
+        });
+
+        header.append(priority, nameInput, logicSelect, templateSelect, upButton, downButton, removeButton).appendTo(card);
+
+        const rulesEditor = $("<div>").addClass("raussteller-template-rules");
+
+        function renderRules() {
+          rulesEditor.empty();
+          templateGroup.rules.forEach((rule, ruleIndex) => {
+            const ruleRow = $("<div>").addClass("raussteller-template-rule");
+            const field = $("<select>").addClass("input").append(
+              $("<option>").val("text").text("Angriffsname"),
+              $("<option>").val("group").text("Dorfgruppe")
+            ).val(rule.field || "text");
+
+            const operator = $("<select>").addClass("input");
+            const valueControl = $("<span>");
+
+            function renderRuleValue() {
+              valueControl.empty();
+              if (rule.field === "group") {
+                const groupSelect = $("<select>").addClass("input").append($("<option>").val("").text("Gruppe laden…"));
+                loadAvailableVillageGroups().then(groups => {
+                  groupSelect.empty().append($("<option>").val("").text("Dorfgruppe wählen"));
+                  groups.forEach(group => groupSelect.append($("<option>").val(group.id).text(group.name)));
+                  groupSelect.val(rule.value || "");
+                });
+                groupSelect.on("change", function() {
+                  rule.value = $(this).val();
+                  saveTemplateGroups();
+                });
+                valueControl.append(groupSelect);
+              } else {
+                const textInput = $("<input>").attr("type", "text").addClass("input").attr("placeholder", "Text enthält …").val(rule.value || "")
+                  .on("input", function() {
+                    rule.value = $(this).val();
+                    saveTemplateGroups();
+                  });
+                valueControl.append(textInput);
+              }
+            }
+
+            operator.empty();
+            if (rule.field === "group") {
+              operator.append($("<option>").val("in").text("Ist in Gruppe"), $("<option>").val("not_in").text("Ist nicht in Gruppe"));
+            } else {
+              operator.append($("<option>").val("contains").text("enthält Text"), $("<option>").val("not_contains").text("enthält Text nicht"));
+            }
+            operator.val(rule.operator || (rule.field === "group" ? "in" : "contains"));
+
+            field.on("change", function() {
+              rule.field = $(this).val();
+              rule.operator = rule.field === "group" ? "in" : "contains";
+              rule.value = "";
+              saveTemplateGroups();
+              renderRules();
+            });
+            operator.on("change", function() {
+              rule.operator = $(this).val();
+              saveTemplateGroups();
+            });
+
+            renderRuleValue();
+
+            const removeRule = $("<button>").attr("type", "button").addClass("btn").text("−").attr("title", "Bedingung entfernen").on("click", function() {
+              templateGroup.rules.splice(ruleIndex, 1);
+              saveTemplateGroups();
+              renderRules();
+            });
+
+            ruleRow.append(field, operator, valueControl, removeRule).appendTo(rulesEditor);
+          });
+
+          if (!templateGroup.rules.length) {
+            rulesEditor.append($("<div>").text("Keine Bedingungen: Gruppe passt auf alle Angriffe."));
+          }
+        }
+
+        renderRules();
+
+        const addRule = $("<button>").attr("type", "button").addClass("btn").text("+ Bedingung").on("click", function() {
+          templateGroup.rules.push({ field: "text", operator: "contains", value: "" });
+          saveTemplateGroups();
+          renderRules();
+        });
+
+        card.append(rulesEditor, addRule).appendTo(templateGroupEditor);
       });
-    renderFilterRules();
-    if (filterSettings.rules.some(rule => rule.field === "group")) loadGroupsForFilter();
-    const filterHeader = $("<div>").addClass("raussteller-filter-header")
-      .append($("<span>").text("Merkmal"), $("<span>").text("Bedingung"), $("<span>").text("Wert"), $("<span>"));
-    const filterEditor = $("<div>").addClass("raussteller-filter-editor").append(
-      $("<div>").append(filterLogic),
-      filterHeader, filterRows, $("<div>").append(addFilterButton), legacyFilterWarning, filterStatus
-    );
+
+      if (!templateGroups.length) {
+        templateGroupEditor.append($("<div>").text("Keine Vorlagengruppe vorhanden."));
+      }
+    }
+
+    const addTemplateGroup = $("<button>").attr("type", "button").addClass("btn").text("+ Gruppe").on("click", function() {
+      templateGroups.push({
+        name: `Gruppe ${templateGroups.length + 1}`,
+        logic: "and",
+        rules: [],
+        template: "",
+      });
+      saveTemplateGroups();
+      renderTemplateGroups();
+    });
+
+    renderTemplateGroups();
+
+    loadTemplateCatalogLive().then(() => {
+      renderTemplateGroups();
+    }).catch(error => {
+      const fallbackCatalog = JSON.parse(storageGet("template_catalog", "[]"));
+      templateCatalog = fallbackCatalog;
+      renderTemplateGroups();
+      UI.ErrorMessage("Raussteller: " + error.message);
+    });
+
+    const filterEditor = $("<div>").addClass("raussteller-template-groups-editor").append(templateGroupEditor, addTemplateGroup);
 
     $(
       "option[value=" + JSON.parse(storageGet("config")).debug + "]",
       select_debug
     ).prop("selected", true);
 
-    addSection("Bedingungen");
+    addSection("Vorlagengruppen nach Priorität");
     $("<tr>").append($("<td>").attr("colspan", 2).append(filterEditor)).appendTo(settingsTable);
     addSection("Zeiten");
     addRow(
@@ -1361,18 +1643,10 @@ $(function () {
     addRow($("<span>").text("Angstsekunden/Puffer (>0): "), input_buffertime);
     addSection("Allgemeine Einstellungen");
     addRow($("<span>").text("Rausstell-Ziel:"), inputTarget);
-    const templateName = $("<span>");
-    function updateTemplateName() {
-      const template = storageGet("template", "");
-      templateName.text(template ? template.slice(0, template.lastIndexOf("#")) : "Keine Vorlage ausgewählt");
-    }
     const chooseTemplate = $("<a>").addClass("btn").attr("target", "_blank").attr("rel", "noopener")
-      .attr("href", TribalWars.buildURL("GET", "place", { mode: "templates" })).text("Vorlage auswählen");
-    updateTemplateName();
-    $(window).on("focus.raussteller", updateTemplateName);
-    addRow($("<span>").text("Truppenvorlage:"), templateName);
+      .attr("href", TribalWars.buildURL("GET", "place", { mode: "templates" })).text("Truppen Vorlagen");
     addRow($("<span>").text("Debugmodus:"), select_debug);
-    //Foot
+    // Aktionsleiste
     const actions = $("<div>").addClass("raussteller-actions").appendTo(settingsDiv);
     $("<button>").addClass("btn")
       .text("Start/Stop")
@@ -1405,6 +1679,7 @@ $(function () {
         }
       : { logic: "and", rules: [] };
     delete currentConfig.backbuffer;
+    if (!Array.isArray(currentConfig.templateGroups)) currentConfig.templateGroups = [];
     storageSet("config", JSON.stringify(currentConfig));
     return currentConfig;
   }
@@ -1436,12 +1711,6 @@ $(function () {
 
     const settings = normalizeAndStoreSettings();
     const template = storageGet("template", "");
-    const templateName = template && template.includes("#")
-      ? template.slice(0, template.lastIndexOf("#"))
-      : "Keine Vorlage ausgewählt";
-    const templateId = template && template.includes("#")
-      ? template.slice(template.lastIndexOf("#") + 1)
-      : null;
     const settingsObject = {
       running: settings.running === "true",
       debug: settings.debug === "true",
@@ -1451,10 +1720,7 @@ $(function () {
         ? `${target.x}|${target.y}`
         : "Nicht konfiguriert",
       filters: settings.filters,
-      troopTemplate: {
-        name: templateName,
-        id: templateId,
-      },
+      templateGroups: settings.templateGroups,
     };
     if (settingsObject.debug) {
       console.log("[Auto: Raussteller] Current settings applied", settingsObject);
