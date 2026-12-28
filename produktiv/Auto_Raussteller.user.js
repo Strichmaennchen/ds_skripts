@@ -18,7 +18,7 @@ $(function () {
     frontbuffer: 2,
   };
   const storage = localStorage;
-  const storagePrefix = "raussteller_v0.3.1+_";
+  const storagePrefix = "auto_raussteller";
   let groupCatalogPromise;
   let groupCatalogExpiresAt = 0;
   let villageGroupsPromise;
@@ -354,10 +354,10 @@ $(function () {
     }
 
     const config = JSON.parse(storageGet("config"));
-    sessionStorage.setItem("ds_raussteller_active_" + runId, "true");
-    sessionStorage.setItem("ds_raussteller_active_" + villageId, "true");
-    sessionStorage.setItem("ds_raussteller_pending_" + villageId, runId);
-    const refreshKey = "ds_raussteller_refreshed_" + runId;
+    sessionStorage.setItem("auto_raussteller_active_" + runId, "true");
+    sessionStorage.setItem("auto_raussteller_active_" + villageId, "true");
+    sessionStorage.setItem("auto_raussteller_pending_" + villageId, runId);
+    const refreshKey = "auto_raussteller_refreshed_" + runId;
     const prepareAttack = () => {
       const plannedAttacks = JSON.parse(storageGet("planned_atts"));
       const villageAttacks = plannedAttacks[villageId] || [];
@@ -401,13 +401,13 @@ $(function () {
       updatePlannedAttack(runId, { flag: "sending", statusAt: Date.now() });
       setTimeout(function () {
         if (!getPlannedAttack(runId)) return;
-        const attackButton = $("#target_attack");
-        if (attackButton.length) {
-          attackButton.click();
+        const supportButton = $("#target_support");
+        if (supportButton.length) {
+          supportButton.click();
         } else {
-          add_log("Angriffs-Knopf nicht gefunden: Ein erneuter Versuch folgt");
+          add_log("Support-Knopf nicht gefunden: Ein erneuter Versuch folgt");
           setTimeout(() => {
-            if (getPlannedAttack(runId)) $("#target_attack").click();
+            if (getPlannedAttack(runId)) $("#target_support").click();
           }, 1000);
         }
       }, randomInterval(400, 600));
@@ -445,10 +445,10 @@ $(function () {
   function onConfirm() {
     const villageId = getPageAttribute("village");
     const urlRunId = new URLSearchParams(window.location.search).get("raus");
-    const pendingKey = "ds_raussteller_pending_" + villageId;
+    const pendingKey = "auto_raussteller_pending_" + villageId;
     const runId = urlRunId || sessionStorage.getItem(pendingKey) || "1";
-    const runSessionKey = "ds_raussteller_active_" + runId;
-    const villageSessionKey = "ds_raussteller_active_" + villageId;
+    const runSessionKey = "auto_raussteller_active_" + runId;
+    const villageSessionKey = "auto_raussteller_active_" + villageId;
     const isScriptRun = sessionStorage.getItem(runSessionKey) === "true" ||
       sessionStorage.getItem(villageSessionKey) === "true";
     if (!isScriptRun) {
@@ -1060,13 +1060,8 @@ $(function () {
     return incName.text().trim();
   }
   function getAttackType(row) {
-    var cell = $("td", row).eq(0);
-    var img = $("img", cell).first();
-    if (img.length === 0) return "unknown";
-    var src = img.attr("src");
-    if (!src) return "unknown";
-    const match = src.match(/command\/([^/?#]+)/);
-    return match ? match[1].replace(/\.[^.]+$/, "") : "unknown";
+    const commandType = $(row).find("[data-command-type]").first().attr("data-command-type");
+    return commandType ? String(commandType).trim().toLowerCase() : "unknown";
   }
   function getVillageID(row) {
     var cell = $("td", row).eq(1);
