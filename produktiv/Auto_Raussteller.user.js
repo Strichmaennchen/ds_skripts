@@ -969,17 +969,6 @@ $(function () {
       );
       if (alreadyPlannedGlobally) continue;
 
-      const coveringAttack = villageAttacks.find(attack => {
-        if (attack.flag !== "canceled") return false;
-        const schedule = getAttackSchedule(attack, config);
-        return schedule.launchAt <= Number(inc.timestamp) &&
-          Number(inc.timestamp) < schedule.returnAt;
-      });
-      if (coveringAttack) {
-        coveringAttack.inc_id = [...new Set([...(coveringAttack.inc_id || []).map(String), incId])];
-        continue;
-      }
-
       villageAttacks.push({
         koords: inc.koords,
         start: Number(inc.timestamp),
@@ -1010,11 +999,7 @@ $(function () {
         }
 
         if (previous.flag === "canceled") {
-          if (attack.end < previousSchedule.returnAt) {
-            previous.inc_id = [...new Set([...(previous.inc_id || []).map(String), ...(attack.inc_id || []).map(String)])];
-          } else {
-            batches.push(attack);
-          }
+          batches.push(attack);
           continue;
         }
 
