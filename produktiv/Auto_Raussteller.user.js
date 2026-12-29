@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.4.10
+// @version      1.4.11
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -16,6 +16,8 @@ $(function () {
     filters: { logic: "and", rules: [] },
     rereadtime: 10,
     frontbuffer: 2,
+    cycleIntervalMin: 12,
+    cycleIntervalMax: 17,
     templateGroups: [],
   };
   const storage = localStorage;
@@ -286,9 +288,16 @@ $(function () {
         }
       }
 
+      const intervalConfig = JSON.parse(storageGet("config"));
+      const minInterval = Number(intervalConfig.cycleIntervalMin);
+      const maxInterval = Number(intervalConfig.cycleIntervalMax);
+      const validInterval = Number.isInteger(minInterval) && minInterval > 0 &&
+        Number.isInteger(maxInterval) && maxInterval >= minInterval;
       setTimeout(function () {
         tick();
-      }, randomInterval(25000, 35000));
+      }, validInterval
+        ? randomInterval(minInterval, maxInterval) * 1000
+        : randomInterval(12, 17) * 1000);
     })();
     updateRausstellerHeader();
   }
@@ -1265,10 +1274,10 @@ $(function () {
         "max-height": "min(88vh, 760px)",
         overflow: "auto",
         "background-color": "#f4e4bc",
-        border: "2px solid #8b5a2b",
-        "border-radius": "3px",
+        border: "1px solid #603000",
+        "border-radius": "0",
         display: "none",
-        padding: "12px",
+        padding: "0",
       })
       .appendTo($("body"));
     function toggleSettingsVisibility() {
@@ -1288,18 +1297,26 @@ $(function () {
     $(document).on("keydown.raussteller", event => {
       if (event.key === "Escape" && settingsDivVisible) toggleSettingsVisibility();
     });
-    const header = $("<div>").css({ display: "flex", "align-items": "center", "justify-content": "space-between" });
+    const header = $("<div>").addClass("raussteller-dialog-header")
+      .css({ display: "flex", "align-items": "center", "justify-content": "space-between" });
     const titleBlock = $("<div>");
-    $("<h2>").text("Auto: Raussteller").css({ margin: "0" }).appendTo(titleBlock);
-    $("<div>").text("Muss auf Übersicht -> Eintreffend laufen").css({ "font-size": "12px", "margin-top": "2px" }).appendTo(titleBlock);
+    $("<h2>").text("Auto: Raussteller").css({ margin: "0", "font-size": "14px", "line-height": "1.2" }).appendTo(titleBlock);
+    $("<div>").text("Läuft unter Übersicht -> Eintreffend.").css({ "font-size": "11px", "margin-top": "1px" }).appendTo(titleBlock);
     header.append(titleBlock);
     $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Schließen")
       .text("×").on("click", toggleSettingsVisibility).appendTo(header);
     settingsDiv.append(header);
     $("<style>").text(`
       .raussteller-dialog .input { max-width: 100%; box-sizing: border-box; }
-      .raussteller-dialog .vis td { vertical-align: middle; }
-      .raussteller-dialog .raussteller-section td { padding-top: 12px; font-weight: bold; }
+      .raussteller-dialog-header { min-height: 36px; padding: 6px 10px; box-sizing: border-box; background: #c1a264; border-bottom: 1px solid #603000; }
+      .raussteller-dialog .vis td { vertical-align: middle; padding: 2px 4px; }
+      .raussteller-dialog .raussteller-section td { padding-top: 7px; padding-bottom: 2px; font-weight: bold; }
+      .raussteller-dialog input.input, .raussteller-dialog select.input {
+        background: #fff; color: #000; border: 1px solid #c1a264; border-radius: 3px;
+        padding: 3px 6px; font: 12px Arial, sans-serif;
+      }
+      .raussteller-dialog input.input { height: 24px; }
+      .raussteller-dialog select.input { height: 28px; }
       .raussteller-filter-editor { display: grid; gap: 6px; }
       .raussteller-filter-editor > :empty { display: none; }
       .raussteller-filter-header, .raussteller-filter-row {
@@ -1311,11 +1328,13 @@ $(function () {
       .raussteller-filter-row:nth-child(even) { background: rgba(139,90,43,.08); }
       .raussteller-filter-row .input { width: 100%; min-width: 0; }
       .raussteller-filter-row button { width: 32px; }
-      .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-      .raussteller-template-groups { display: grid; gap: 8px; }
-      .raussteller-template-group-card { border: 1px solid #ad8b60; background: rgba(255,255,255,.22); padding: 8px; }
-      .raussteller-template-group-header { display: grid; grid-template-columns: 82px minmax(100px, 1fr) minmax(150px, 1fr) minmax(150px, 1fr) 32px 32px 32px; gap: 6px; align-items: center; margin-bottom: 8px; }
-      .raussteller-template-rules { display: grid; gap: 5px; }
+      .raussteller-interval-range { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+      .raussteller-interval-range .input { width: 72px; }
+      .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 8px 8px; }
+      .raussteller-template-groups { display: grid; gap: 6px; }
+      .raussteller-template-group-card { border: 1px solid #c1a264; background: rgba(255,255,255,.22); padding: 6px; }
+      .raussteller-template-group-header { display: grid; grid-template-columns: 82px minmax(100px, 1fr) minmax(150px, 1fr) minmax(150px, 1fr) 32px 32px 32px; gap: 6px; align-items: center; margin-bottom: 6px; }
+      .raussteller-template-rules { display: grid; gap: 4px; }
       .raussteller-template-rule { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(130px, 1fr) minmax(150px, 1.2fr) 32px; gap: 6px; align-items: center; }
       .raussteller-template-groups-editor { display: grid; gap: 8px; }
       @media (max-width: 600px) {
@@ -1345,7 +1364,7 @@ $(function () {
       }
     `).appendTo(document.head);
     // Dialoginhalt
-    var settingsTable = $("<table>").addClass("vis").css({ width: "100%" }).appendTo(settingsDiv);
+    var settingsTable = $("<table>").addClass("vis").css({ width: "calc(100% - 16px)", margin: "8px" }).appendTo(settingsDiv);
     function addRow(desc, content) {
       $("<tr>")
         .append($("<td>").append(desc))
@@ -1369,6 +1388,37 @@ $(function () {
           storageSet("config", JSON.stringify(currentConfig));
         }
       });
+    const intervalConfig = JSON.parse(storageGet("config"));
+    const input_cycle_interval_min = $("<input>")
+      .attr("type", "number")
+      .attr("min", "1")
+      .attr("step", "1")
+      .attr("aria-label", "Minimale Sekunden für zyklische Auswertung")
+      .addClass("input")
+      .val(intervalConfig.cycleIntervalMin);
+    const input_cycle_interval_max = $("<input>")
+      .attr("type", "number")
+      .attr("min", "1")
+      .attr("step", "1")
+      .attr("aria-label", "Maximale Sekunden für zyklische Auswertung")
+      .addClass("input")
+      .val(intervalConfig.cycleIntervalMax);
+    function saveCycleInterval() {
+      const minInterval = Number(input_cycle_interval_min.val());
+      const maxInterval = Number(input_cycle_interval_max.val());
+      const validInterval = Number.isInteger(minInterval) && minInterval > 0 &&
+        Number.isInteger(maxInterval) && maxInterval >= minInterval;
+      input_cycle_interval_min.attr("aria-invalid", validInterval ? "false" : "true");
+      input_cycle_interval_max.attr("aria-invalid", validInterval ? "false" : "true");
+      if (!validInterval) return;
+
+      const currentConfig = JSON.parse(storageGet("config"));
+      currentConfig.cycleIntervalMin = minInterval;
+      currentConfig.cycleIntervalMax = maxInterval;
+      storageSet("config", JSON.stringify(currentConfig));
+    }
+    input_cycle_interval_min.on("input", saveCycleInterval);
+    input_cycle_interval_max.on("input", saveCycleInterval);
     var input_buffertime = $("<input>")
       .attr("type", "number")
       .attr("min", "1")
@@ -1675,6 +1725,10 @@ $(function () {
       $("<span>").text("Die nächsten x Minuten einlesen: "),
       input_rereadtime
     );
+    const cycleIntervalInputs = $("<div>").addClass("raussteller-interval-range")
+      .append($("<span>").text("Min"), input_cycle_interval_min,
+        $("<span>").text("Max"), input_cycle_interval_max);
+    addRow($("<span>").text("Min/Max Sekunden für zyklische Auswertung"), cycleIntervalInputs);
     addRow($("<span>").text("Angstsekunden/Puffer (>0): "), input_buffertime);
     addSection("Allgemeine Einstellungen");
     addRow($("<span>").text("Rausstell-Ziel:"), inputTarget);
