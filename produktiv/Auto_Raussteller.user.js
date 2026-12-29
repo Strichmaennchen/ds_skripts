@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.4.9
+// @version      1.4.10
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -1452,21 +1452,17 @@ $(function () {
 
     async function loadTemplateCatalogLive() {
       let sourceDocument = document;
-      let source = "aktuelle Seite";
       if (!sourceDocument.querySelector("a.troop_template_selector[data-template-id]")) {
         const url = TribalWars.buildURL("GET", "place", { mode: "command" });
-        add_log("Vorlagenkatalog wird von der Versandseite geladen: " + url);
+        add_log("Vorlagen von Versandseite laden: " + url);
         const response = await fetch(url, { credentials: "include" });
-        add_log("Antwort der Versandseite für Vorlagen: HTTP " + response.status);
         if (!response.ok) throw new Error("Truppenvorlagen konnten nicht geladen werden.");
 
         const html = await response.text();
         sourceDocument = new DOMParser().parseFromString(html, "text/html");
-        source = "Versandseite";
       }
 
       const catalog = parseTemplateCatalog(sourceDocument);
-      add_log(`Vorlagenquelle: ${source}; ${catalog.length} Einträge erkannt.`);
       add_log_object("Erkannte Truppenvorlagen (ID/Name)", catalog);
       if (!catalog.length) add_log("Keine Vorlagen mit data-template-id gefunden.");
       return setTemplateCatalog(catalog);
