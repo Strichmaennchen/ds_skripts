@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.4.8
+// @version      1.4.9
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -1289,7 +1289,10 @@ $(function () {
       if (event.key === "Escape" && settingsDivVisible) toggleSettingsVisibility();
     });
     const header = $("<div>").css({ display: "flex", "align-items": "center", "justify-content": "space-between" });
-    $("<h2>").text("Auto: Raussteller").css({ margin: "0 0 8px" }).appendTo(header);
+    const titleBlock = $("<div>");
+    $("<h2>").text("Auto: Raussteller").css({ margin: "0" }).appendTo(titleBlock);
+    $("<div>").text("Muss auf Übersicht -> Eintreffend laufen").css({ "font-size": "12px", "margin-top": "2px" }).appendTo(titleBlock);
+    header.append(titleBlock);
     $("<button>").attr("type", "button").addClass("btn").attr("aria-label", "Schließen")
       .text("×").on("click", toggleSettingsVisibility).appendTo(header);
     settingsDiv.append(header);
@@ -1407,10 +1410,9 @@ $(function () {
     let availableVillageGroups = null;
 
     function parseTemplateCatalog(sourceDocument) {
-      return [...sourceDocument.querySelectorAll("#troop_template_list li a[href]")]
+      return [...sourceDocument.querySelectorAll("a.troop_template_selector[data-template-id]")]
         .map(link => {
-          const href = link.getAttribute("href") || "";
-          const id = href.match(/#([^#]+)$/)?.[1] || "";
+          const id = link.getAttribute("data-template-id") || "";
           const name = link.textContent.trim();
           return id && name ? { id, name } : null;
         })
@@ -1450,16 +1452,24 @@ $(function () {
 
     async function loadTemplateCatalogLive() {
       let sourceDocument = document;
-      if (!sourceDocument.querySelector("#troop_template_list")) {
-        const url = TribalWars.buildURL("GET", "place", { mode: "templates" });
+      let source = "aktuelle Seite";
+      if (!sourceDocument.querySelector("a.troop_template_selector[data-template-id]")) {
+        const url = TribalWars.buildURL("GET", "place", { mode: "command" });
+        add_log("Vorlagenkatalog wird von der Versandseite geladen: " + url);
         const response = await fetch(url, { credentials: "include" });
+        add_log("Antwort der Versandseite für Vorlagen: HTTP " + response.status);
         if (!response.ok) throw new Error("Truppenvorlagen konnten nicht geladen werden.");
 
         const html = await response.text();
         sourceDocument = new DOMParser().parseFromString(html, "text/html");
+        source = "Versandseite";
       }
 
-      return setTemplateCatalog(parseTemplateCatalog(sourceDocument));
+      const catalog = parseTemplateCatalog(sourceDocument);
+      add_log(`Vorlagenquelle: ${source}; ${catalog.length} Einträge erkannt.`);
+      add_log_object("Erkannte Truppenvorlagen (ID/Name)", catalog);
+      if (!catalog.length) add_log("Keine Vorlagen mit data-template-id gefunden.");
+      return setTemplateCatalog(catalog);
     }
     const templateGroupEditor = $("<div>").addClass("raussteller-template-groups");
 
@@ -1639,6 +1649,7 @@ $(function () {
     loadTemplateCatalogLive().then(() => {
       renderTemplateGroups();
     }).catch(error => {
+      add_log("Vorlagenkatalog konnte nicht geladen werden: " + error.message);
       const fallbackCatalog = JSON.parse(storageGet("template_catalog", "[]")).map(item => {
         const legacyValue = String(item.template || "");
         const separatorIndex = legacyValue.lastIndexOf("#");
@@ -1647,6 +1658,7 @@ $(function () {
           name: item.name || (separatorIndex >= 0 ? legacyValue.slice(0, separatorIndex) : ""),
         };
       }).filter(item => item.id && item.name);
+      add_log_object("Vorlagen-Fallback (ID/Name)", fallbackCatalog);
       if (fallbackCatalog.length) setTemplateCatalog(fallbackCatalog);
       else templateCatalog = [];
       renderTemplateGroups();
