@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.4.11
+// @version      1.4.12
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -176,8 +176,8 @@ $(function () {
     return villageGroupsPromise;
   }
 
-  add_log("Raussteller gestartet");
   var autoRun = JSON.parse(storageGet("config")).running === "true";
+  add_log("Raussteller geladen. Status: " + (autoRun ? "Aktiv." : "Inaktiv."));
   init_UI();
   if (autoRun) {
     const screen = getPageAttribute("screen");
@@ -1287,6 +1287,8 @@ $(function () {
       } else {
         overlay.show();
         settingsDiv.show();
+        renderTemplateGroups();
+        loadTemplateCatalogForUI();
       }
 
       settingsDivVisible = !settingsDivVisible;
@@ -1329,7 +1331,8 @@ $(function () {
       .raussteller-filter-row .input { width: 100%; min-width: 0; }
       .raussteller-filter-row button { width: 32px; }
       .raussteller-interval-range { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-      .raussteller-interval-range .input { width: 72px; }
+      .raussteller-interval-range > span { width: 28px; }
+      .raussteller-interval-range .input { width: 90px; }
       .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 8px 8px; }
       .raussteller-template-groups { display: grid; gap: 6px; }
       .raussteller-template-group-card { border: 1px solid #c1a264; background: rgba(255,255,255,.22); padding: 6px; }
@@ -1456,6 +1459,7 @@ $(function () {
         $(this).val(`${target.x}|${target.y}`).attr("aria-invalid", "false");
       });
     let templateCatalog = [];
+    let templateCatalogLoadPromise = null;
     let templateGroups = JSON.parse(storageGet("config")).templateGroups || [];
     let availableVillageGroups = null;
 
@@ -1690,26 +1694,28 @@ $(function () {
       renderTemplateGroups();
     });
 
-    renderTemplateGroups();
-
-    loadTemplateCatalogLive().then(() => {
-      renderTemplateGroups();
-    }).catch(error => {
-      add_log("Vorlagenkatalog konnte nicht geladen werden: " + error.message);
-      const fallbackCatalog = JSON.parse(storageGet("template_catalog", "[]")).map(item => {
-        const legacyValue = String(item.template || "");
-        const separatorIndex = legacyValue.lastIndexOf("#");
-        return {
-          id: item.id || (separatorIndex >= 0 ? legacyValue.slice(separatorIndex + 1) : ""),
-          name: item.name || (separatorIndex >= 0 ? legacyValue.slice(0, separatorIndex) : ""),
-        };
-      }).filter(item => item.id && item.name);
-      add_log_object("Vorlagen-Fallback (ID/Name)", fallbackCatalog);
-      if (fallbackCatalog.length) setTemplateCatalog(fallbackCatalog);
-      else templateCatalog = [];
-      renderTemplateGroups();
-      UI.ErrorMessage("Raussteller: " + error.message);
-    });
+    function loadTemplateCatalogForUI() {
+      if (templateCatalogLoadPromise) return;
+      templateCatalogLoadPromise = loadTemplateCatalogLive().then(() => {
+        renderTemplateGroups();
+      }).catch(error => {
+        add_log("Vorlagenkatalog konnte nicht geladen werden: " + error.message);
+        const fallbackCatalog = JSON.parse(storageGet("template_catalog", "[]")).map(item => {
+          const legacyValue = String(item.template || "");
+          const separatorIndex = legacyValue.lastIndexOf("#");
+          return {
+            id: item.id || (separatorIndex >= 0 ? legacyValue.slice(separatorIndex + 1) : ""),
+            name: item.name || (separatorIndex >= 0 ? legacyValue.slice(0, separatorIndex) : ""),
+          };
+        }).filter(item => item.id && item.name);
+        add_log_object("Vorlagen-Fallback (ID/Name)", fallbackCatalog);
+        if (fallbackCatalog.length) setTemplateCatalog(fallbackCatalog);
+        else templateCatalog = [];
+        renderTemplateGroups();
+        UI.ErrorMessage("Raussteller: " + error.message);
+        templateCatalogLoadPromise = null;
+      });
+    }
 
     const filterEditor = $("<div>").addClass("raussteller-template-groups-editor").append(templateGroupEditor, addTemplateGroup);
 
@@ -1722,13 +1728,13 @@ $(function () {
     $("<tr>").append($("<td>").attr("colspan", 2).append(filterEditor)).appendTo(settingsTable);
     addSection("Zeiten");
     addRow(
-      $("<span>").text("Die nächsten x Minuten einlesen: "),
+      $("<span>").text("Die nächsten X Minuten einlesen: "),
       input_rereadtime
     );
     const cycleIntervalInputs = $("<div>").addClass("raussteller-interval-range")
       .append($("<span>").text("Min"), input_cycle_interval_min,
         $("<span>").text("Max"), input_cycle_interval_max);
-    addRow($("<span>").text("Min/Max Sekunden für zyklische Auswertung"), cycleIntervalInputs);
+    addRow($("<span>").text("Min/Max Sekunden für zyklische Auswertung:"), cycleIntervalInputs);
     addRow($("<span>").text("Angstsekunden/Puffer (>0): "), input_buffertime);
     addSection("Allgemeine Einstellungen");
     addRow($("<span>").text("Rausstell-Ziel:"), inputTarget);
@@ -1821,7 +1827,9 @@ $(function () {
     storageSet("config", JSON.stringify(config));
     clearRunningState();
     applyCurrentRuntimeSettings(true);
-    add_log("Aktivierungszustand gesetzt: " + (config.running === "true" ? "Aktiv" : "Gestoppt"));
+    add_log(config.running === "true"
+      ? "Raussteller gestartet. Status: Aktiv."
+      : "Raussteller gestoppt. Status: Inaktiv.");
     location.reload();
   }
   function restartScript() {
@@ -1830,7 +1838,7 @@ $(function () {
     storageSet("config", JSON.stringify(config));
     clearRunningState();
     applyCurrentRuntimeSettings(true);
-    add_log("Aktivierungszustand gesetzt: Aktiv (Restart)");
+    add_log("Raussteller restartet: Status Aktiv.");
     location.reload();
   }
   function clearRunningState() {
