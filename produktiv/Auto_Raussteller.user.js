@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.4.7
+// @version      1.4.8
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -212,14 +212,14 @@ $(function () {
   }
   function applyTroopSelection(template) {
     if (template) {
-      const id = template.slice(template.lastIndexOf("#") + 1);
+      const id = String(template);
       try {
-        if (!id || !template.includes("#") || typeof TroopTemplates === "undefined") {
+        if (!id || typeof TroopTemplates === "undefined") {
           throw new Error("Die ausgewählte Truppenvorlage ist nicht mehr verfügbar.");
         }
 
-        const templateEntry = $("#troop_template_list li a").filter(function() {
-          return ($(this).attr("href") || "").split("#")[1] === id;
+        const templateEntry = $("a.troop_template_selector[data-template-id]").filter(function() {
+          return $(this).attr("data-template-id") === id;
         });
         if (!templateEntry.length) {
           throw new Error("Die ausgewählte Truppenvorlage wurde gelöscht oder ist nicht mehr verfügbar.");
@@ -420,6 +420,7 @@ $(function () {
         add_log("Rausstellunterstützung ignoriert: Geplanter Befehl nicht mehr vorhanden");
         return;
       }
+      const plannedAttack = villageAttacks[index];
       const previous = villageAttacks[index - 1];
       if (previous && sessionStorage.getItem(refreshKey) !== "true") {
         const delay = getAttackSchedule(previous, config).returnAt - getServerNow();
@@ -442,9 +443,6 @@ $(function () {
       }
 
       const timestampTarget = JSON.parse(storageGet("timestamp"))[runId];
-      const plannedAttacksAfterPrepare = JSON.parse(storageGet("planned_atts"));
-      const plannedAttack = (plannedAttacksAfterPrepare[villageId] || [])
-        .find(attack => attack.runId === runId);
       const targetCoords = plannedAttack?.koords;
       if (targetCoords?.x != null && targetCoords?.y != null) {
         $("input[name='target_type'][value='coord']").prop("checked", true).trigger("change");
@@ -1408,39 +1406,60 @@ $(function () {
     let templateGroups = JSON.parse(storageGet("config")).templateGroups || [];
     let availableVillageGroups = null;
 
-    async function loadTemplateCatalogLive() {
-      const url = TribalWars.buildURL("GET", "place", { mode: "templates" });
-      const response = await fetch(url, { credentials: "include" });
-      if (!response.ok) throw new Error("Truppenvorlagen konnten nicht geladen werden.");
+    function parseTemplateCatalog(sourceDocument) {
+      return [...sourceDocument.querySelectorAll("#troop_template_list li a[href]")]
+        .map(link => {
+          const href = link.getAttribute("href") || "";
+          const id = href.match(/#([^#]+)$/)?.[1] || "";
+          const name = link.textContent.trim();
+          return id && name ? { id, name } : null;
+        })
+        .filter(Boolean);
+    }
 
-      const html = await response.text();
-      const documentFragment = new DOMParser().parseFromString(html, "text/html");
-      const catalog = [];
-
-      documentFragment.querySelectorAll("#troop_template_list li").forEach(item => {
-        const link = item.querySelector("a");
-        const href = link?.getAttribute("href") || "";
-        const id = href.includes("#") ? href.split("#")[1] : "";
-        const name = link?.textContent?.trim() || "";
-        if (id && name) catalog.push({ name, template: `${name}#${id}` });
-      });
-
+    function setTemplateCatalog(catalog) {
       templateCatalog = catalog;
 
-      const validTemplateIds = new Set(catalog.map(item => item.template));
+      const validTemplateIds = new Set(catalog.map(item => item.id));
       let removedTemplates = 0;
+      let configChanged = false;
       for (const templateGroup of templateGroups) {
-        if (templateGroup.template && !validTemplateIds.has(templateGroup.template)) {
+        const configuredTemplate = String(templateGroup.template || "");
+        if (!configuredTemplate) continue;
+        const id = configuredTemplate.includes("#")
+          ? configuredTemplate.slice(configuredTemplate.lastIndexOf("#") + 1)
+          : configuredTemplate;
+        if (validTemplateIds.has(id)) {
+          if (configuredTemplate !== id) {
+            templateGroup.template = id;
+            configChanged = true;
+          }
+        } else {
           templateGroup.template = "";
+          configChanged = true;
           removedTemplates++;
         }
       }
-      if (removedTemplates > 0) {
-        saveTemplateGroups();
+      if (configChanged) saveTemplateGroups();
+      if (removedTemplates) {
         UI.ErrorMessage(`${removedTemplates} gespeicherte Truppenvorlage(n) ist/sind nicht mehr vorhanden. Bitte neu auswählen.`);
       }
 
       return catalog;
+    }
+
+    async function loadTemplateCatalogLive() {
+      let sourceDocument = document;
+      if (!sourceDocument.querySelector("#troop_template_list")) {
+        const url = TribalWars.buildURL("GET", "place", { mode: "templates" });
+        const response = await fetch(url, { credentials: "include" });
+        if (!response.ok) throw new Error("Truppenvorlagen konnten nicht geladen werden.");
+
+        const html = await response.text();
+        sourceDocument = new DOMParser().parseFromString(html, "text/html");
+      }
+
+      return setTemplateCatalog(parseTemplateCatalog(sourceDocument));
     }
     const templateGroupEditor = $("<div>").addClass("raussteller-template-groups");
 
@@ -1488,7 +1507,7 @@ $(function () {
 
         const templateSelect = $("<select>").addClass("input raussteller-template-template-select").attr("aria-label", "Rausstellvorlage");
         templateSelect.append($("<option>").val("").text("Vorlage auswählen"));
-        templateCatalog.forEach(item => templateSelect.append($("<option>").val(item.template).text(item.name)));
+        templateCatalog.forEach(item => templateSelect.append($("<option>").val(item.id).text(item.name)));
         templateSelect.val(templateGroup.template || "").on("change", function() {
           templateGroup.template = $(this).val() || "";
           saveTemplateGroups();
@@ -1620,8 +1639,16 @@ $(function () {
     loadTemplateCatalogLive().then(() => {
       renderTemplateGroups();
     }).catch(error => {
-      const fallbackCatalog = JSON.parse(storageGet("template_catalog", "[]"));
-      templateCatalog = fallbackCatalog;
+      const fallbackCatalog = JSON.parse(storageGet("template_catalog", "[]")).map(item => {
+        const legacyValue = String(item.template || "");
+        const separatorIndex = legacyValue.lastIndexOf("#");
+        return {
+          id: item.id || (separatorIndex >= 0 ? legacyValue.slice(separatorIndex + 1) : ""),
+          name: item.name || (separatorIndex >= 0 ? legacyValue.slice(0, separatorIndex) : ""),
+        };
+      }).filter(item => item.id && item.name);
+      if (fallbackCatalog.length) setTemplateCatalog(fallbackCatalog);
+      else templateCatalog = [];
       renderTemplateGroups();
       UI.ErrorMessage("Raussteller: " + error.message);
     });
