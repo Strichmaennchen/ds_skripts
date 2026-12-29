@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Relis: Verbesserung UI
 // @namespace    relis-verbesserung-ui
-// @version      3.6.33
+// @version      3.6.34
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Relis_Verbesserung%20UI.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Relis_Verbesserung%20UI.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
@@ -920,6 +920,8 @@
     };
 
     const initState = () => {
+        initOverviewResourceFactors();
+
         const inventory = document.getElementById('page_inventory');
         const villageRelic = document.getElementById('village_relic');
         const upgradePanel = document.getElementById('upgrade_panel');
@@ -927,7 +929,6 @@
 
         getReliquienState();
         initDockedPanels();
-        initOverviewResourceFactors();
 
         if (typeof RelicSystem !== 'undefined' && RelicSystem.Inventory
             && document.querySelector('.relic-controls')
