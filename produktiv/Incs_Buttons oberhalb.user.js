@@ -5,7 +5,7 @@
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Buttons%20oberhalb.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Buttons%20oberhalb.user.js
 // @description  Zeigt die Incomings-Aktionsleiste oberhalb und kann Angriffe in zufälligen Intervallen automatisch umbenennen.
-// @match        https://*.die-staemme.de/game.php*screen=overview_villages*mode=incomings*subtype=attacks*
+// @match        https://*.die-staemme.de/game.php*screen=overview_villages*mode=incomings*
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
