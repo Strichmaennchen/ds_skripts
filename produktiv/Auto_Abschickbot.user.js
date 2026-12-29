@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Auto Abschickbot
+// @name         Auto: Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.24
+// @version      1.0.25
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.

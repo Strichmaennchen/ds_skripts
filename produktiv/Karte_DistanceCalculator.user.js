@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         DistanceCalculator
-// @author       Strichmaennchen (ursprünglich LegendaryB)
+// @name         Karte: DistanceCalculator
+// @author       LegendaryB, Strichmaennchen
 // @namespace    https://github.com/LegendaryB/tw-userscripts
-// @version      1.0.1
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DistanceCalculator.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DistanceCalculator.user.js
+// @version      1.0.2
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Karte_DistanceCalculator.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Karte_DistanceCalculator.user.js
 // @include      https://de*.die-staemme.de/game.php*screen=map*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=die-staemme.de
 // @grant        none

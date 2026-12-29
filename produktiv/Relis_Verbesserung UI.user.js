@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         UI: Reliquien
+// @name         Relis: Verbesserung UI
 // @namespace    reliquiensrtipz
-// @version      3.6.29
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/UI_Reliquien.user.js
+// @version      3.6.30
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Relis_Verbesserung%20UI.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Relis_Verbesserung%20UI.user.js
 // @description  Reliquien-Inventar mit dynamischer Grid-Seitengrösse, Setup-Leiste und Hover-Aktionen.
 // @match        https://*.die-staemme.de/game.php?village=*&screen=relic_*
 // @run-at       document-start

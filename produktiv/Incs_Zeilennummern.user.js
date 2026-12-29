@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         Die Stämme – Zeilennummern Eingehende Angriffe
+// @name         Incs: Zeilennummern
 // @namespace    http://tampermonkey.net/
-// @version      4.0.1
-// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Die%20St%C3%A4mme%20%E2%80%93%20Zeilennummern%20Eingehende%20Angriffe.user.js
-// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Die%20St%C3%A4mme%20%E2%80%93%20Zeilennummern%20Eingehende%20Angriffe.user.js
+// @version      4.0.2
+// @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Zeilennummern.user.js
+// @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Zeilennummern.user.js
 // @description  Nummeriert nur Angriffszeilen (attack.webp), Unterstützungen (support.webp) werden übersprungen
 // @author       Sven
 // @match        https://de*.die-staemme.de/game.php*
