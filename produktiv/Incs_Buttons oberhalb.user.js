@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Buttons oberhalb
 // @namespace    strichmaennchen.tampermonkey.incs-buttons
-// @version      1.0.0
+// @version      1.0.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Buttons%20oberhalb.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Buttons%20oberhalb.user.js
 // @description  Zeigt die Incomings-Aktionsleiste oberhalb und kann Angriffe in zufälligen Intervallen automatisch umbenennen.
@@ -69,10 +69,14 @@
         const renameButton = findRenameButton();
         if (renameButton) {
             renameButton.click();
+            console.log(`Incs: Auto Rename ausgeführt um ${new Date().toLocaleString("de-DE")}`);
+        } else {
+            console.warn("Incs: Auto Rename konnte nicht ausgeführt werden: Umbenennen-Button nicht gefunden.");
         }
     }
 
     let autoTimeout = null;
+    let nextRunAt = null;
 
     function getMinutes() {
         const raw = localStorage.getItem(STORAGE_MINUTES);
@@ -85,6 +89,26 @@
         return Math.max(1000, minutes * 60 * 1000 + varianceSeconds);
     }
 
+    function formatNextRun(date) {
+        return date
+            ? date.toLocaleString("de-DE", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit"
+            })
+            : "-";
+    }
+
+    function updateNextRunDisplay() {
+        const display = document.getElementById("incs-buttons-next-rename");
+        if (display) {
+            display.textContent = `Nächster Rename: ${formatNextRun(nextRunAt)}`;
+        }
+    }
+
     function scheduleNextRun() {
         if (autoTimeout !== null) {
             clearTimeout(autoTimeout);
@@ -92,12 +116,15 @@
         }
 
         const enabled = localStorage.getItem(STORAGE_ENABLED) === "true";
+        nextRunAt = enabled ? new Date(Date.now() + randomIntervalMinutes(getMinutes())) : null;
+        updateNextRunDisplay();
         if (!enabled) return;
 
+        const delay = nextRunAt.getTime() - Date.now();
         autoTimeout = setTimeout(() => {
             runAutoRename();
             scheduleNextRun();
-        }, randomIntervalMinutes(getMinutes()));
+        }, delay);
     }
 
     function createAutoControls() {
@@ -132,6 +159,10 @@
         const suffix = document.createElement("span");
         suffix.textContent = "Minuten";
 
+        const nextRun = document.createElement("span");
+        nextRun.id = "incs-buttons-next-rename";
+        nextRun.textContent = `Nächster Rename: ${formatNextRun(nextRunAt)}`;
+
         checkbox.addEventListener("change", () => {
             localStorage.setItem(STORAGE_ENABLED, String(checkbox.checked));
             scheduleNextRun();
@@ -148,7 +179,7 @@
             scheduleNextRun();
         });
 
-        wrapper.append(checkbox, checkboxLabel, minutesLabel, minutesInput, suffix);
+        wrapper.append(checkbox, checkboxLabel, minutesLabel, minutesInput, suffix, nextRun);
         return wrapper;
     }
 
@@ -206,7 +237,6 @@
             if (!document.getElementById(TOP_ROW_ID)) {
                 installTopActionRow();
             }
-            scheduleNextRun();
         });
         observer.observe(table, { childList: true, subtree: true });
     }
