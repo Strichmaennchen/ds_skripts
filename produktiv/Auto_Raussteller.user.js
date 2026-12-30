@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.4.12
+// @version      1.5.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -18,8 +18,10 @@ $(function () {
     frontbuffer: 2,
     cycleIntervalMin: 12,
     cycleIntervalMax: 17,
+    autoRename: "false",
     templateGroups: [],
   };
+  let autoRenameTimer = null;
   const storage = localStorage;
   const storagePrefix = "auto_raussteller";
   let groupCatalogPromise;
@@ -179,6 +181,9 @@ $(function () {
   var autoRun = JSON.parse(storageGet("config")).running === "true";
   add_log("Raussteller geladen. Status: " + (autoRun ? "Aktiv." : "Inaktiv."));
   init_UI();
+  if (getPageAttribute("screen") === "overview_villages" && getPageAttribute("mode") === "incomings") {
+    scheduleAutoRename();
+  }
   if (autoRun) {
     const screen = getPageAttribute("screen");
     const runId = getPageAttribute("raus");
@@ -299,14 +304,78 @@ $(function () {
         ? randomInterval(minInterval, maxInterval) * 1000
         : randomInterval(12, 17) * 1000);
     })();
-    updateRausstellerHeader();
+  }
+  function setHeaderStatus(cell, className, text) {
+    if (!cell.length) return;
+    let status = cell.children("." + className);
+    if (!status.length) {
+      status = $("<span>").addClass(className)
+        .css({ float: "right", "margin-left": "12px", "white-space": "nowrap" })
+        .appendTo(cell);
+    }
+    status.text(text);
   }
   function updateRausstellerHeader() {
-    const tableHeader = $("#incomings_table th").eq(0);
-    if (!tableHeader.length) return;
-    const baseText = tableHeader.text().replace(/ zuletzt aktualisiert:.*$/i, "").trim();
     const serverTime = getServerDateTimeText().time || $("#serverTime").text().trim();
-    tableHeader.text(baseText + (serverTime ? ` zuletzt aktualisiert: ${serverTime}` : ""));
+    if (!serverTime) return;
+    setHeaderStatus(
+      $("#incomings_table input.selectAll").first().closest("th"),
+      "raussteller-read-status",
+      `Zuletzt eingelesen: ${serverTime}`
+    );
+  }
+  function updateAutoRenameStatus() {
+    const format = key => {
+      const timestamp = Number(storageGet(key, 0));
+      return timestamp ? formatServerTime(timestamp) : "-";
+    };
+    setHeaderStatus(
+      $('#incomings_table input[name="label"]').first().closest("th"),
+      "raussteller-rename-status",
+      `Letzter / Nächster Rename: ${format("auto_rename_last")} / ${format("auto_rename_next")}`
+    );
+  }
+  function getNextAutoRenameAt() {
+    return getServerNow() + randomInterval(290, 310) * 1000;
+  }
+  function scheduleAutoRename() {
+    clearTimeout(autoRenameTimer);
+    if (JSON.parse(storageGet("config")).autoRename !== "true") {
+      storage.removeItem(storagePrefix + "auto_rename_next");
+      updateAutoRenameStatus();
+      return;
+    }
+    // Der Zeitpunkt wird gespeichert, weil das Umbenennen die Seite neu lädt.
+    let nextAt = Number(storageGet("auto_rename_next", 0));
+    if (!nextAt) {
+      nextAt = getNextAutoRenameAt();
+      storageSet("auto_rename_next", nextAt);
+    }
+    updateAutoRenameStatus();
+    autoRenameTimer = setTimeout(runAutoRename, Math.max(2000, nextAt - getServerNow()));
+  }
+  function runAutoRename() {
+    // Ein anderer Tab kann inzwischen umbenannt oder die Option deaktiviert haben.
+    if (
+      JSON.parse(storageGet("config")).autoRename !== "true" ||
+      Number(storageGet("auto_rename_next", 0)) > getServerNow() + 1000
+    ) {
+      scheduleAutoRename();
+      return;
+    }
+    storageSet("auto_rename_next", getNextAutoRenameAt());
+    const renameButton = $('#incomings_table input[name="label"]').first();
+    const checkboxes = $('#incomings_table input[type="checkbox"][name^="id_"]');
+    if (!renameButton.length || !checkboxes.length) {
+      add_log("Auto Rename übersprungen: keine Angriffe oder kein Umbenennen-Button gefunden.");
+      scheduleAutoRename();
+      return;
+    }
+    checkboxes.prop("checked", true);
+    storageSet("auto_rename_last", getServerNow());
+    scheduleAutoRename();
+    add_log("Auto Rename wird ausgeführt.");
+    renameButton[0].click();
   }
 
   function prepareEvacuation(villageId, plannedAttack, config, i) {
@@ -1330,9 +1399,10 @@ $(function () {
       .raussteller-filter-row:nth-child(even) { background: rgba(139,90,43,.08); }
       .raussteller-filter-row .input { width: 100%; min-width: 0; }
       .raussteller-filter-row button { width: 32px; }
-      .raussteller-interval-range { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-      .raussteller-interval-range > span { width: 28px; }
-      .raussteller-interval-range .input { width: 90px; }
+      .raussteller-dialog .raussteller-field { width: 254px; max-width: 100%; box-sizing: border-box; }
+      .raussteller-interval-range { display: flex; align-items: center; gap: 6px; }
+      .raussteller-interval-range > span { width: 28px; flex: none; }
+      .raussteller-interval-range .input { flex: 1; width: 0; min-width: 0; }
       .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 8px 8px; }
       .raussteller-template-groups { display: grid; gap: 6px; }
       .raussteller-template-group-card { border: 1px solid #c1a264; background: rgba(255,255,255,.22); padding: 6px; }
@@ -1727,11 +1797,13 @@ $(function () {
     addSection("Vorlagengruppen nach Priorität");
     $("<tr>").append($("<td>").attr("colspan", 2).append(filterEditor)).appendTo(settingsTable);
     addSection("Zeiten");
+    [input_rereadtime, input_buffertime, inputTarget].forEach(input => input.addClass("raussteller-field"));
+    select_debug.addClass("input raussteller-field");
     addRow(
       $("<span>").text("Die nächsten X Minuten einlesen: "),
       input_rereadtime
     );
-    const cycleIntervalInputs = $("<div>").addClass("raussteller-interval-range")
+    const cycleIntervalInputs = $("<div>").addClass("raussteller-interval-range raussteller-field")
       .append($("<span>").text("Min"), input_cycle_interval_min,
         $("<span>").text("Max"), input_cycle_interval_max);
     addRow($("<span>").text("Min/Max Sekunden für zyklische Auswertung:"), cycleIntervalInputs);
@@ -1740,6 +1812,20 @@ $(function () {
     addRow($("<span>").text("Rausstell-Ziel:"), inputTarget);
     const chooseTemplate = $("<a>").addClass("btn").attr("target", "_blank").attr("rel", "noopener")
       .attr("href", TribalWars.buildURL("GET", "place", { mode: "templates" })).text("Truppen Vorlagen");
+    const checkbox_auto_rename = $("<input>")
+      .attr("type", "checkbox")
+      .attr("aria-label", "Auto Rename alle ~5min")
+      .prop("checked", JSON.parse(storageGet("config")).autoRename === "true")
+      .on("change", function () {
+        const currentConfig = JSON.parse(storageGet("config"));
+        currentConfig.autoRename = String(this.checked);
+        storageSet("config", JSON.stringify(currentConfig));
+        storage.removeItem(storagePrefix + "auto_rename_next");
+        if (getPageAttribute("screen") === "overview_villages" && getPageAttribute("mode") === "incomings") {
+          scheduleAutoRename();
+        }
+      });
+    addRow($("<span>").text("Auto Rename alle ~5min?"), checkbox_auto_rename);
     addRow($("<span>").text("Debugmodus:"), select_debug);
     // Aktionsleiste
     const actions = $("<div>").addClass("raussteller-actions").appendTo(settingsDiv);
