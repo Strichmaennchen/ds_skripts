@@ -1,21 +1,32 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.0.0
+// @version      1.2.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
-// @match        https://*.die-staemme.de/game.php*screen=overview_villages*mode=incomings*
+// @match        https://*.die-staemme.de/game.php*
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
+
+/*
+Verhalten:
+- Es werden nur Zeilen mit data-command-type="attack" eingelesen; Unterstützungen und andere Kommandoarten werden ignoriert.
+- Eigene Optionen sind auf „Eigene Tabs“ begrenzt und nach Abschickzeit sortiert; Stammesoptionen werden ohne eigene Tabbegrenzung berechnet.
+- Beide Optionen werden gegen die aktuelle Serverzeit geprüft und fallen ab, sobald ihre Abschickzeit erreicht oder überschritten ist.
+- Ein Angriff wird nach seinem festen Berechnungsfenster („Zeit bis Tab“) oder nach seiner Ankunft aus der lokalen Tabelle entfernt.
+- Stammes-, Spieler- und Dörferdaten werden lokal gecacht und alle Stunde aktualisiert; aktive Laufzeiten werden pro Angriff gecacht.
+- Die Übersicht wird beim Start sowie bei eingehendem Counterwechsel nach 1 Sekunde Verzögerung im Hintergrund geladen.
+- Ein Seiten-Refresh liest die aktuellen Angriffe erneut ein; Ignorierlisten, Einstellungen und bekannte Einheitszuordnungen bleiben gespeichert.
+- Untermenüs schließen bei Klick außerhalb und gegenseitig; alle Eingabe- und Tabellenfelder verwenden feste Spaltenbreiten.
+*/
 
 (() => {
     "use strict";
 
     // Minuten pro Feld, aufsteigend sortiert
     const UNITS = [
-        { id: "spy", name: "Späher", speed: 9, label: /späh|\bspy\b/i },
         { id: "light", name: "LKAV", speed: 10, label: /\blkav|\blk\b|leichte kav/i },
         { id: "heavy", name: "SKAV", speed: 11, label: /\bskav|\bsk\b|schwere kav/i },
         { id: "axe", name: "Axt", speed: 18, label: /\baxt|speer/i },
@@ -28,10 +39,10 @@
         { color: "#e8b800", name: "Gelb" },
         { color: "#d32f2f", name: "Rot" }
     ];
-    const SEND_WINDOW = 5 * 60 * 1000;
     const TRIBE_MAX_AGE = 60 * 60 * 1000;
     const TRIBE_RETRY = 5 * 60 * 1000;
-    const MIN_FETCH_GAP = 20 * 1000;
+    const MIN_FETCH_GAP = 1000;
+    const FETCH_DEBOUNCE = 1000;
     const PREFIX = `incs_tabfinder_${game_data.world}_`;
 
     const load = (key, fallback) => {
@@ -47,16 +58,40 @@
         allyId: String(game_data.player.ally || ""),
         level: 0,
         units: UNITS.map(unit => unit.id),
-        refresh: 60,
+        refresh: 0,
+        sendWindow: 5,
+        maxOwnTabs: 6,
+        ignored: load("ignored", []),
+        ignoredIds: load("ignoredIds", []),
+        position: { left: 0, top: Math.round(window.innerHeight / 2) },
         collapsed: false,
         ...load("settings", {})
     };
     if (settings.allyId === "0") settings.allyId = "";
+    settings.sendWindow = Number.isInteger(Number(settings.sendWindow)) && Number(settings.sendWindow) >= 1
+        ? Number(settings.sendWindow) : 5;
+    settings.ignored = Array.isArray(settings.ignored) ? settings.ignored : [];
+    settings.maxOwnTabs = Number.isInteger(Number(settings.maxOwnTabs)) && Number(settings.maxOwnTabs) >= 1
+        ? Number(settings.maxOwnTabs) : 6;
+    settings.ignoredIds = Array.isArray(settings.ignoredIds) ? settings.ignoredIds : [];
 
     let attacks = new Map();
-    let tribe = load("tribe", null);
+    function prepareTribeCache(data) {
+        if (!data) return null;
+        data.ownVillages = (data.villages || []).filter(village => village.player === data.playerId);
+        data.tribeVillages = (data.villages || []).filter(village => village.player !== data.playerId);
+        if (!data.villageById) {
+            data.villageById = {};
+            for (const village of data.villages || []) data.villageById[village.id] = village;
+        }
+        return data;
+    }
+
+    let tribe = prepareTribeCache(load("tribe", null));
     let tribeLoading = false;
     let fetching = false;
+    let fetchTimer = null;
+    let fetchRequestedAt = 0;
     let blocked = false;
     let errorText = "";
     let lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
@@ -72,6 +107,11 @@
     })();
 
     function serverNow() {
+        const date = document.querySelector("#serverDate")?.textContent.match(/(\d+)\/(\d+)\/(\d+)/);
+        const time = document.querySelector("#serverTime")?.textContent.match(/(\d+):(\d+):(\d+)/);
+        if (date && time) {
+            return Date.UTC(+date[3], date[2] - 1, +date[1], +time[1], +time[2], +time[3]);
+        }
         return (Number(window.Timing?.getCurrentServerTime?.()) || Date.now()) + clockOffset;
     }
 
@@ -131,19 +171,30 @@
     }
 
     function parseTable(table) {
-        if (!table) return null;
+        console.log("[Incs Tabfinder] Angriffsübersicht auslesen gestartet.");
+        if (!table) {
+            console.log("[Incs Tabfinder] Angriffsübersicht auslesen beendet: Tabelle nicht gefunden.");
+            return null;
+        }
         const header = [...table.rows].find(row =>
             [...row.cells].some(cell => cell.textContent.trim() === "Herkunft"));
-        if (!header) return null;
+        if (!header) {
+            console.log("[Incs Tabfinder] Angriffsübersicht auslesen beendet: Tabellenkopf nicht gefunden.");
+            return null;
+        }
         const column = name => [...header.cells].findIndex(cell => cell.textContent.trim() === name);
         const targetColumn = column("Ziel");
         const originColumn = column("Herkunft");
         const arrivalColumn = column("Ankunft");
-        if (targetColumn < 0 || originColumn < 0 || arrivalColumn < 0) return null;
+        if (targetColumn < 0 || originColumn < 0 || arrivalColumn < 0) {
+            console.log("[Incs Tabfinder] Angriffsübersicht auslesen beendet: erforderliche Spalte fehlt.");
+            return null;
+        }
 
         const knownUnits = load("units", {});
         const result = new Map();
         for (const row of table.rows) {
+            if (row.dataset.commandType !== "attack") continue;
             const checkbox = row.querySelector('input[name^="id_"]');
             if (!checkbox) continue;
             const id = checkbox.name.slice(3);
@@ -156,19 +207,48 @@
             if (!target || !origin || !arrival || !targetId || arrival < serverNow()) continue;
 
             const label = row.querySelector(".quickedit-label")?.textContent || "";
+            const originHref = row.cells[originColumn]?.querySelector("a")?.getAttribute("href") || "";
+            const originVillageId = (originHref.match(/[?&](?:id|village)=(\d+)/) || [])[1] || "";
             const unit = detectUnit(origin, target, arrival, label, knownUnits[id]);
-            result.set(id, { id, target, targetId, arrival, unit });
+            result.set(id, { id, target, targetId, originVillageId, arrival, unit });
         }
+        console.log(`[Incs Tabfinder] Angriffsübersicht auslesen beendet: ${result.size} Angriff(e).`);
         return result;
     }
 
+    function isIgnoredAttack(attack) {
+        if (settings.ignoredIds.includes(String(attack.id))) return true;
+        if (!tribe) return false;
+        const originVillage = tribe.villageById?.[attack.originVillageId];
+        const originPlayerId = originVillage?.player || attack.originPlayerId || "";
+        const originAllyId = tribe.allyByPlayer?.[originPlayerId] || "";
+        return settings.ignored.some(entry => entry.key === originPlayerId || entry.key === originAllyId);
+    }
+
     function applySnapshot(snapshot) {
-        attacks = snapshot;
-        save("units", Object.fromEntries([...attacks].map(([id, attack]) => [id, attack.unit])));
+        const now = serverNow();
+        const next = new Map();
+        for (const [id, attack] of snapshot) {
+            if (isIgnoredAttack(attack)) continue;
+            const previous = attacks.get(id);
+            attack.calculatedAt = previous?.calculatedAt || now;
+            attack.calculatedUntil = previous?.calculatedUntil || now + settings.sendWindow * 60 * 1000;
+            attack.travelCache = previous?.travelCache || new Map();
+            next.set(id, attack);
+        }
+        attacks = next;
+        save("units", Object.fromEntries([...attacks].map(([attackId, attack]) => [attackId, attack.unit])));
     }
 
     async function fetchAttacks() {
+        if (fetching || blocked) {
+            queueAttackFetch("Abruf läuft noch");
+            return;
+        }
+        if (Date.now() - fetchRequestedAt < MIN_FETCH_GAP) return;
         fetching = true;
+        console.log("[Incs Tabfinder] Angriffsübersicht laden gestartet.");
+        if (document.hidden) console.log("[Incs Tabfinder] Seite im Hintergrund geholt.");
         const url = new URL(location.href);
         url.searchParams.set("page", "-1");
         url.searchParams.set("subtype", "attacks");
@@ -182,7 +262,8 @@
             }
             if (!doc.querySelector("#content_value")) throw new Error("Übersicht nicht lesbar.");
             const table = doc.querySelector("#incomings_table");
-            const snapshot = table ? parseTable(table) : new Map();
+            if (!table) throw new Error("Angriffstabelle nicht gefunden.");
+            const snapshot = parseTable(table);
             if (!snapshot) throw new Error("Angriffstabelle nicht lesbar.");
             applySnapshot(snapshot);
             errorText = "";
@@ -191,16 +272,50 @@
         }
         lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
         fetching = false;
+        console.log("[Incs Tabfinder] Angriffsübersicht laden beendet.");
         render();
+    }
+
+    function queueAttackFetch(reason = "Angriffszähler geändert") {
+        if (blocked) return;
+        if (fetching) {
+            clearTimeout(fetchTimer);
+            fetchRequestedAt = Date.now();
+            fetchTimer = setTimeout(() => {
+                fetchTimer = null;
+                fetchAttacks();
+            }, FETCH_DEBOUNCE);
+            console.log(`[Incs Tabfinder] Angriffsübersicht erneut geplant (${reason}, Abruf läuft).`);
+            return;
+        }
+        clearTimeout(fetchTimer);
+        fetchRequestedAt = Date.now();
+        fetchTimer = setTimeout(() => {
+            fetchTimer = null;
+            fetchAttacks();
+        }, FETCH_DEBOUNCE);
+        console.log(`[Incs Tabfinder] Angriffsübersicht geplant (${reason}).`);
     }
 
     function needsFetch() {
         if (fetching || blocked) return false;
-        const age = Date.now() - lastSync.at;
-        if (age < MIN_FETCH_GAP) return false;
+        if (settings.refresh > 0 && Date.now() - lastSync.at >= settings.refresh * 1000) {
+            queueAttackFetch(`Periodisches Nachladen nach ${settings.refresh}s`);
+            return true;
+        }
         const counter = readCounter();
-        if (counter !== null && lastSync.counter !== null && counter !== lastSync.counter - lastSync.arrived) return true;
-        return settings.refresh > 0 && !document.hidden && age >= settings.refresh * 1000;
+        if (counter === null || lastSync.counter === null) return false;
+
+        const expectedCounter = lastSync.counter - lastSync.arrived;
+        if (counter !== lastSync.counter) {
+            if (!fetchTimer) queueAttackFetch("Zählerabweichung");
+            return true;
+        }
+        if (counter > expectedCounter) {
+            if (!fetchTimer) queueAttackFetch(`Counter höher als erwartet: ist ${counter}, erwartet ${expectedCounter}`);
+            return true;
+        }
+        return false;
     }
 
     async function fetchRows(file) {
@@ -216,16 +331,20 @@
             Date.now() - tribe.fetchedAt < TRIBE_MAX_AGE;
         if (tribeLoading || blocked || isCurrent()) return;
         // Ein anderer Tab kann die Daten inzwischen geladen haben.
-        tribe = load("tribe", tribe);
+        tribe = prepareTribeCache(load("tribe", tribe));
         const attempt = load("attempt", null);
         if (isCurrent() || (attempt?.allyId === allyId && Date.now() - attempt.at < TRIBE_RETRY)) return;
 
         tribeLoading = true;
         save("attempt", { allyId, at: Date.now() });
         try {
-            const [playerRows, villageRows] = await Promise.all([fetchRows("player"), fetchRows("village")]);
+            const [playerRows, villageRows, allyRows] = await Promise.all([fetchRows("player"), fetchRows("village"), fetchRows("ally")]);
             const players = {};
+            const allyByPlayer = {};
+            const allyNameRow = allyRows.find(row => row[0] === allyId);
+            const allyName = allyNameRow ? decodeURIComponent(allyNameRow[1].replace(/\+/g, " ")) : "";
             for (const [id, name, ally] of playerRows) {
+                allyByPlayer[id] = ally;
                 if ((allyId && ally === allyId) || id === playerId) {
                     players[id] = decodeURIComponent(name.replace(/\+/g, " "));
                 }
@@ -233,7 +352,11 @@
             const villages = villageRows
                 .filter(row => players[row[4]])
                 .map(row => ({ id: row[0], x: +row[2], y: +row[3], player: row[4] }));
-            tribe = { allyId, playerId, fetchedAt: Date.now(), players, villages };
+            const villageById = {};
+            for (const row of villageRows) {
+                villageById[row[0]] = { id: row[0], x: +row[2], y: +row[3], player: row[4] };
+            }
+            tribe = prepareTribeCache({ allyId, playerId, allyName, fetchedAt: Date.now(), players, allyByPlayer, villages, villageById });
             save("tribe", tribe);
         } catch (error) {
             errorText = `Stammesdaten: ${error.message}`;
@@ -250,20 +373,35 @@
 
     function findOptions(attack) {
         const now = serverNow();
+        const windowStart = attack.calculatedAt || now;
+        const windowEnd = windowStart + settings.sendWindow * 60 * 1000;
         const arrival = Math.floor(attack.arrival / 1000) * 1000;
-        const units = UNITS.filter(unit => settings.units.includes(unit.id));
+        const unitsKey = settings.units.join("|");
+        if (findOptions.unitsKey !== unitsKey) {
+            findOptions.unitsKey = unitsKey;
+            findOptions.units = UNITS.filter(unit => settings.units.includes(unit.id));
+        }
+        const units = findOptions.units;
+        attack.travelCache ||= new Map();
         const own = [];
         const others = [];
-        for (const village of tribe?.villages || []) {
-            if (village.id === attack.targetId) continue;
-            const isOwn = village.player === tribe.playerId;
-            // Nach einem ID-Wechsel dürfen keine Dörfer des alten Stammes erscheinen.
-            if (!isOwn && tribe.allyId !== settings.allyId) continue;
+        const appendOptions = (village, isOwn) => {
+            if (village.id === attack.targetId) return;
             for (const unit of units) {
-                const sendAt = arrival - travelTime(village, attack.target, unit);
-                if (sendAt < now || sendAt > now + SEND_WINDOW) continue;
+                const cacheKey = `${village.id}_${unit.id}`;
+                let travel = attack.travelCache.get(cacheKey);
+                if (travel === undefined) {
+                    travel = travelTime(village, attack.target, unit);
+                    attack.travelCache.set(cacheKey, travel);
+                }
+                const sendAt = arrival - travel;
+                if (sendAt <= now || sendAt < windowStart || sendAt > windowEnd) continue;
                 (isOwn ? own : others).push({ village, unit, sendAt });
             }
+        };
+        for (const village of tribe?.ownVillages || []) appendOptions(village, true);
+        if (tribe?.allyId === settings.allyId) {
+            for (const village of tribe.tribeVillages || []) appendOptions(village, false);
         }
         const bySendAt = (a, b) => a.sendAt - b.sendAt;
         return { own: own.sort(bySendAt), others: others.sort(bySendAt) };
@@ -306,6 +444,8 @@
     }
 
     const unitIcon = unit => `<img src="/graphic/unit/unit_${unit.id}.png" alt="${unit.name}" title="${unit.name}">`;
+    const trashIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="18" height="18" aria-hidden="true"><path d="M212.333714 336.603429h26.587429l55.917714 514.633142a29.513143 29.513143 0 0 0 29.147429 26.477715h376.100571a29.513143 29.513143 0 0 0 29.147429-26.477715l55.954285-514.633142h26.550858A29.586286 29.586286 0 0 0 841.142857 306.834286c0-16.420571-13.165714-29.732571-29.403428-29.732572h-146.980572V176.054857c0-16.457143-13.165714-29.769143-29.403428-29.769143h-246.710858a29.586286 29.586286 0 0 0-29.403428 29.769143v101.12H212.260571A29.586286 29.586286 0 0 0 182.857143 306.944a29.696 29.696 0 0 0 29.476571 29.659429z m205.641143-130.816h187.977143V277.211429h-187.977143V205.787429z m-29.330286 130.816h337.444572l-52.297143 481.609142H350.354286L298.057143 336.603429h90.587428z m5.961143 400.676571l-23.515428-303.213714a29.622857 29.622857 0 0 1 26.989714-31.963429c16.237714-1.316571 30.317714 10.971429 31.597714 27.282286l23.515429 303.213714a29.622857 29.622857 0 0 1-26.989714 31.963429c-0.804571 0.073143-1.536 0.073143-2.340572 0.073143a29.366857 29.366857 0 0 1-29.257143-27.355429z m93.878857-2.304v-303.213714c0-16.457143 13.165714-29.769143 29.403429-29.769143 16.237714 0 29.403429 13.348571 29.403429 29.769143v303.213714c0 16.457143-13.165714 29.769143-29.403429 29.769143a29.586286 29.586286 0 0 1-29.403429-29.769143z m94.134858-2.304l23.515428-303.286857a29.513143 29.513143 0 0 1 31.561143-27.282286 29.622857 29.622857 0 0 1 26.989714 31.963429l-23.515428 303.177143a29.476571 29.476571 0 0 1-29.257143 27.428571c-0.768 0-1.499429 0-2.304-0.109714a29.513143 29.513143 0 0 1-26.989714-31.890286z" fill="#af281d"/></svg>';
+    const addIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-102.4 -102.4 1228.8 1228.8" width="24" height="24" aria-hidden="true"><path d="M144.3 512c0 203.07 164.62 367.7 367.7 367.7S879.7 715.08 879.7 512 715.08 144.3 512 144.3 144.3 308.92 144.3 512z" fill="#00a800"/><path d="M313 472h398v80H313z" fill="#ffffff"/><path d="M472 313h80v398h-80z" fill="#ffffff"/></svg>';
     const noOption = '<span class="itf-none" title="Keine Möglichkeit">✖</span>';
 
     function gameUrl(villageId, query) {
@@ -315,25 +455,65 @@
 
     const style = document.createElement("style");
     style.textContent = `
-        #itf-panel { position: fixed; left: 0; top: 50%; bottom: 0; width: 480px; max-width: 100vw; z-index: 12000;
-            display: flex; flex-direction: column; background: #f4e4bc; border: 2px solid #7d510f; border-left: 0; border-bottom: 0;
-            border-radius: 0 6px 0 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-size: 11px; text-align: left; }
-        #itf-panel.itf-collapsed { width: auto; top: auto; }
+        #itf-panel { position: fixed; left: 0; top: 50%; width: 540px; height: 50vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
+            display: flex; flex-direction: column; background: #f4e4bc; border: 2px solid #7d510f; border-left: 0;
+            border-radius: 0 6px 6px 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-size: 11px; text-align: left; }
+        #itf-panel.itf-collapsed { width: auto; height: auto; }
         #itf-panel.itf-collapsed .itf-controls, #itf-panel.itf-collapsed .itf-body, #itf-panel.itf-collapsed .itf-status { display: none; }
         .itf-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px;
             background: #c1a264; font-weight: bold; cursor: pointer; }
-        .itf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 8px; }
-        .itf-controls input[type="text"] { width: 50px; }
-        .itf-units { position: relative; }
-        .itf-units summary { cursor: pointer; }
-        .itf-units div { position: absolute; z-index: 2; left: 0; min-width: 110px; padding: 4px 8px; background: #fff5da;
-            border: 1px solid #7d510f; }
-        .itf-units label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-        .itf-status { padding: 0 8px 3px; color: #603000; }
+        .itf-controls { display: grid; gap: 4px; padding: 5px 8px; }
+        .itf-controls-row { display: grid; align-items: center; width: 100%; }
+        .itf-controls-row.first-info { grid-template-columns: 25% 75%; column-gap: 0; }
+        .itf-controls-row.fetch-row { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 0; }
+        .itf-controls-row.first-info > *, .itf-controls-row.fetch-row > * { min-width: 0; height: 22px; display: flex; align-items: center; gap: 3px; overflow: hidden; padding: 0 6px; white-space: nowrap; }
+        .itf-controls-row.first-info > * + *, .itf-controls-row.fetch-row > * + * { border-left: 1px solid #9d7a3e; }
+        .itf-controls-row.fetch-row > :last-child { border-right: 0; }
+        .itf-controls-row input[type="text"] { width: 42px; }
+        .itf-controls-row input[type="number"] { width: 38px; }
+        .itf-controls-row select { max-width: 48px; }
+        .itf-controls-row:first-child > :first-child { padding-left: 0; }
+        .itf-controls-row:first-child > :last-child { border-right: 0; padding-right: 0; }
+        .itf-controls-row.submenu-row { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
+        .itf-controls input[type="text"], .itf-controls input[type="number"] { width: 50px; }
+        .itf-units, .itf-ignore { position: relative; }
+        .itf-units, .itf-ignore { position: relative; }
+        .itf-units summary, .itf-ignore summary { cursor: pointer; }
+        .itf-units > div { position: absolute; z-index: 2; left: 0; min-width: 155px; width: 155px; box-sizing: border-box; padding: 5px;
+            background: #fff5da; border: 1px solid #7d510f; }
+        .itf-units table { width: 140px; table-layout: fixed; border-collapse: collapse; }
+        .itf-units table tr { height: 24px; }
+        .itf-units table td { height: 24px; padding: 2px 0; border-bottom: 1px solid #c1a264; box-sizing: border-box; white-space: nowrap; }
+        .itf-units table td:nth-child(1) { width: 24px; text-align: center; }
+        .itf-units table td:nth-child(2) { width: 24px; text-align: center; }
+        .itf-units table td:nth-child(3) { width: 92px; overflow: hidden; text-overflow: ellipsis; }
+        .itf-units table img { display: block; width: 14px; height: 14px; margin: 0 auto; }
+        .itf-ignore > div { position: absolute; z-index: 3; left: 0; width: 258px; max-height: 220px; overflow: auto;
+            padding: 5px; background: #fff5da; border: 1px solid #7d510f; }
+        .itf-ignore-table { width: 246px; table-layout: fixed; border-collapse: collapse; }
+        .itf-ignore-table th, .itf-ignore-table td { height: 28px; padding: 2px 4px; border-bottom: 1px solid #c1a264; box-sizing: border-box; }
+        .itf-ignore-table th:nth-child(1), .itf-ignore-table td:nth-child(1) { width: 82px; }
+        .itf-ignore-table th:nth-child(2), .itf-ignore-table td:nth-child(2) { width: 124px; }
+        .itf-ignore-table th:nth-child(3), .itf-ignore-table td:nth-child(3) { width: 40px; text-align: center; border-left: 1px solid #9d7a3e; padding-left: 8px; padding-right: 8px; }
+        .itf-ignore-table input { width: 100%; min-width: 0; box-sizing: border-box; }
+        .itf-ignore-table td:nth-child(2) input { width: 116px !important; }
+        .itf-ignore-table .itf-ignore-add { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; }
+        .itf-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; padding: 3px 8px; color: #603000; }
+        .itf-status-left { text-align: left; white-space: nowrap; }
+        .itf-status-right { display: flex; align-items: center; justify-content: flex-end; gap: 5px; white-space: nowrap; }
+        .itf-fetch { min-height: 22px; padding: 1px 5px; font-size: 10px; white-space: nowrap; }
         .itf-body { flex: 1; min-height: 0; overflow: auto; }
         .itf-body table { width: 100%; border-collapse: collapse; }
+        .itf-body table { table-layout: fixed; }
         .itf-body th { position: sticky; top: 0; z-index: 1; background: #c1a264; padding: 3px 4px; text-align: left; }
         .itf-body td { padding: 3px 4px; vertical-align: middle; border-bottom: 1px solid #c1a264; }
+        .itf-body th:nth-child(1), .itf-body td:nth-child(1) { width: 38px; text-align: center; }
+        .itf-body th:nth-child(2), .itf-body td:nth-child(2) { width: 62px; white-space: nowrap; }
+        .itf-body th:nth-child(3), .itf-body td:nth-child(3) { width: 50px; text-align: center; }
+        .itf-body th:nth-child(5), .itf-body td:nth-child(5) { width: 82px; }
+        .itf-body th:nth-child(6), .itf-body td:nth-child(6) { width: 40px; text-align: center; }
+        .itf-body td:nth-child(6) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
+        .itf-body th:nth-child(6) { border-left: 1px solid #9d7a3e; }
         .itf-body tbody tr:nth-child(odd) { background: #fff5da; }
         .itf-body tbody tr:nth-child(even) { background: #e3cd94; }
         .itf-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
@@ -341,6 +521,8 @@
         .itf-options a { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px !important; font-size: 10px !important; }
         .itf-options img { width: 14px; height: 14px; }
         .itf-none { color: #d32f2f; font-weight: bold; font-size: 14px; }
+        .itf-delete, .itf-ignore-remove, .itf-ignore-add { width: 24px; height: 24px; min-height: 24px; justify-content: center; padding: 0; border: 0; background: transparent; }
+        .itf-body th:nth-child(6) { font-family: sans-serif; font-size: 16px; font-weight: normal; text-transform: none; }
     `;
     document.head.appendChild(style);
 
@@ -349,21 +531,40 @@
     panel.innerHTML = `
         <div class="itf-title"><span>Tabfinder <span class="itf-count"></span></span><span class="itf-toggle"></span></div>
         <div class="itf-controls">
-            <label>Stammes-ID <input type="text" inputmode="numeric" class="itf-ally"></label>
-            <label>Ab <select class="itf-level">
-                ${LEVELS.map((level, index) => `<option value="${index}">${level.name}</option>`).join("")}
-            </select></label>
-            <details class="itf-units"><summary>Laufzeiten</summary><div>
-                ${UNITS.map(unit => `<label><input type="checkbox" value="${unit.id}">${unitIcon(unit)} ${unit.name}</label>`).join("")}
-            </div></details>
-            <label title="Spätestens nach dieser Zeit wird die Übersicht neu geladen">Nachladen <select class="itf-refresh">
-                <option value="0">nur bei Änderung</option><option value="30">30s</option><option value="60">60s</option>
-                <option value="120">2min</option><option value="300">5min</option>
-            </select></label>
+            <div class="itf-controls-row first-info">
+                <label>Stammes-ID <input type="text" inputmode="numeric" class="itf-ally"></label>
+                <div class="itf-tribe-info"></div>
+            </div>
+            <div class="itf-controls-row fetch-row">
+                <label title="Lädt die Angriffsübersicht im Hintergrund">Auto Fetch <select class="itf-refresh" title="Lädt die Angriffsübersicht im Hintergrund"><option value="0">aus</option><option value="1">1s</option><option value="2">2s</option><option value="5">5s</option><option value="10">10s</option><option value="15">15s</option></select></label>
+                <label title="Maximaler Zeitversatz zwischen Abschickzeitpunkt des Angriffs und Abschickzeitpunkt des Tabs">Zeit bis Tab <input type="number" min="1" step="1" inputmode="numeric" class="itf-send-window" title="Maximaler Zeitversatz zwischen Abschickzeitpunkt des Angriffs und Abschickzeitpunkt des Tabs"> Min</label>
+                <label title="Maximale Anzahl eigener Tabs. Immer sortiert nach frühstem Abschickzeitpunkt">Eigene Tabs <input type="number" min="1" step="1" inputmode="numeric" class="itf-max-own-tabs" title="Maximale Anzahl eigener Tabs. Immer sortiert nach frühstem Abschickzeitpunkt"></label>
+                <label title="Ab welcher Kritikalität Angriffe in der Tab Tabelle erscheinen sollen">Ab Krit. <select class="itf-level" title="Ab welcher Kritikalität Angriffe in der Tab Tabelle erscheinen sollen">
+                    ${LEVELS.map((level, index) => `<option value="${index}">${level.name}</option>`).join("")}
+                </select></label>
+            </div>
+            <div class="itf-controls-row submenu-row">
+                <details class="itf-units"><summary>Laufzeiten für Tab beachten</summary><div>
+                    <table><tbody>
+                    ${UNITS.map(unit => `<tr><td><input type="checkbox" value="${unit.id}" title="${unit.name}"></td><td>${unitIcon(unit)}</td><td title="${unit.name}">${unit.name}</td></tr>`).join("")}
+                    </tbody></table>
+                </div></details>
+                <details class="itf-ignore"><summary>Angriffe von Stamm / Spieler ignorieren</summary><div>
+                    <table class="itf-ignore-table"><tbody>
+                        <tr><td><input type="text" inputmode="numeric" class="itf-ignore-key" placeholder="ID"></td>
+                            <td><input type="text" class="itf-ignore-value" placeholder="Bezeichnung"></td>
+                            <td><button type="button" class="btn itf-ignore-add" title="Eintrag hinzufügen" aria-label="Eintrag hinzufügen">${addIcon}</button></td></tr>
+                    </tbody></table>
+                    <div class="itf-ignore-list"></div>
+                </div></details>
+            </div>
         </div>
-        <div class="itf-status"></div>
+        <div class="itf-status">
+            <div class="itf-status-left"><span>Übersicht manuell fetchen:</span> <button type="button" class="btn itf-fetch">Fetch</button></div>
+            <div class="itf-status-right"><span class="itf-fetch-countdown"></span></div>
+        </div>
         <div class="itf-body"><table>
-            <thead><tr><th>Kritikalität</th><th>Ziel</th><th>Laufzeit</th><th>Selbst</th><th>Stamm</th></tr></thead>
+            <thead><tr><th>Krit.</th><th>Ziel</th><th>Laufzeit</th><th>Eigene Tabs</th><th>Stammes Tabs</th><th>X</th></tr></thead>
             <tbody></tbody>
         </table></div>
     `;
@@ -391,15 +592,26 @@
         const tribeInfo = tribe && tribe.allyId === settings.allyId
             ? `Stamm: ${Object.keys(tribe.players).length} Spieler, ${tribe.villages.length} Dörfer (${new Date(tribe.fetchedAt).toLocaleTimeString("de-DE")})`
             : "Stammesdaten fehlen noch";
-        find(".itf-status").textContent = `${tribeInfo} | Angriffe: ${new Date(lastSync.at).toLocaleTimeString("de-DE")}` +
+        const tribeFetchedAt = tribe?.fetchedAt ? new Date(tribe.fetchedAt).toLocaleString("de-DE", {
+            day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit"
+        }) : "noch nicht geladen";
+        const tribeName = tribe?.allyName || (allyId ? `Stamm ${allyId}` : "Eigene Dörfer");
+        find(".itf-tribe-info").textContent = `${tribeName}: ${Object.keys(tribe?.players || {}).length} Spieler, ${tribe?.villages?.length || 0} Dörfer (Zuletzt aktualisiert: ${tribeFetchedAt})` +
             (errorText ? ` | ${errorText}` : "");
+        const secondsSinceFetch = Math.max(0, Math.floor((Date.now() - lastSync.at) / 1000));
+        const secondsUntilFetch = settings.refresh > 0
+            ? Math.max(0, settings.refresh - (secondsSinceFetch % settings.refresh))
+            : 0;
+        find(".itf-fetch-countdown").textContent = `Letzter / Nächster Fetch: vor ${secondsSinceFetch}s / in ${secondsUntilFetch}s`;
+        find(".itf-fetch-countdown").title = "Letzter / Nächster";
         if (settings.collapsed) return;
 
         const html = visible.map(({ attack, level }) => {
             const { own, others } = findOptions(attack);
-            const ownButtons = own.slice(0, 5).map(({ village, unit, sendAt }) =>
-                `<a class="btn" target="_blank" rel="noopener" href="${escapeHtml(gameUrl(village.id, `screen=place&target=${attack.targetId}`))}" ` +
-                `title="${village.x}|${village.y} – ${unit.name} um ${formatTime(sendAt)}">${unitIcon(unit)}${formatTime(sendAt)}</a>`
+            const ownButtons = own.slice(0, settings.maxOwnTabs).map(({ village, unit, sendAt }) =>
+                `<button type="button" class="btn itf-self" data-send-at="${escapeHtml(formatTime(sendAt))}" ` +
+                `data-village="${escapeHtml(village.id)}" data-target="${escapeHtml(attack.targetId)}" ` +
+                `title="${village.x}|${village.y} – ${unit.name} um ${formatTime(sendAt)}">${unitIcon(unit)}${formatTime(sendAt)}</button>`
             ).join("") || noOption;
             const players = new Set(others.map(option => option.village.player)).size;
             const tribeButton = others.length
@@ -412,8 +624,9 @@
                 <td>${unitIcon(UNITS[attack.unit])}</td>
                 <td><div class="itf-options">${ownButtons}</div></td>
                 <td>${tribeButton}</td>
+                <td><button type="button" class="btn itf-delete" data-id="${escapeHtml(attack.id)}" title="Angriff ignorieren" aria-label="Angriff ignorieren">${trashIcon}</button></td>
             </tr>`;
-        }).join("") || '<tr><td colspan="5">Keine Angriffe.</td></tr>';
+        }).join("") || '<tr><td colspan="6">Keine Angriffe.</td></tr>';
 
         // Unverändertes HTML nicht ersetzen, damit Klicks und Tooltips nicht unterbrochen werden.
         if (html !== lastHtml) {
@@ -423,16 +636,20 @@
     }
 
     function tick() {
+        console.log("[Incs Tabfinder] Berechnung gestartet.");
         const now = serverNow();
         for (const [id, attack] of attacks) {
-            if (attack.arrival < now) {
+            if (attack.arrival < now || now >= (attack.calculatedUntil || attack.arrival)) {
                 attacks.delete(id);
-                lastSync.arrived++;
+                if (attack.arrival < now) lastSync.arrived++;
+            } else if (isIgnoredAttack(attack)) {
+                attacks.delete(id);
             }
         }
         updateTribe();
-        if (needsFetch()) fetchAttacks();
+        needsFetch();
         render();
+        console.log("[Incs Tabfinder] Berechnung beendet.");
     }
 
     function saveSettings() {
@@ -440,9 +657,54 @@
         render();
     }
 
-    find(".itf-title").addEventListener("click", () => {
+    find(".itf-title").addEventListener("pointerdown", event => {
+        if (event.target.closest(".itf-toggle")) return;
+        const title = event.currentTarget;
+        const rect = panel.getBoundingClientRect();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const offsetX = startX - rect.left;
+        const offsetY = startY - rect.top;
+        let moved = false;
+        title.setPointerCapture?.(event.pointerId);
+
+        const move = pointerEvent => {
+            if (Math.abs(pointerEvent.clientX - startX) + Math.abs(pointerEvent.clientY - startY) > 3) moved = true;
+            if (!moved) return;
+            const left = Math.max(0, Math.min(window.innerWidth - panel.offsetWidth, pointerEvent.clientX - offsetX));
+            const top = Math.max(0, Math.min(window.innerHeight - panel.offsetHeight, pointerEvent.clientY - offsetY));
+            panel.style.left = `${left}px`;
+            panel.style.top = `${top}px`;
+            settings.position = { left, top };
+        };
+        const up = () => {
+            title.removeEventListener("pointermove", move);
+            title.removeEventListener("pointerup", up);
+            if (moved) save("settings", settings);
+        };
+        title.addEventListener("pointermove", move);
+        title.addEventListener("pointerup", up);
+    });
+    find(".itf-toggle").addEventListener("click", () => {
         settings.collapsed = !settings.collapsed;
         saveSettings();
+    });
+    document.addEventListener("click", event => {
+        const insideUnits = event.composedPath().includes(panel.querySelector("details.itf-units"));
+        const insideIgnore = event.composedPath().includes(panel.querySelector("details.itf-ignore"));
+        if (!insideUnits && !insideIgnore) {
+            panel.querySelectorAll("details.itf-units[open], details.itf-ignore[open]").forEach(details => {
+                details.open = false;
+            });
+        }
+    }, true);
+    panel.querySelectorAll("details.itf-units, details.itf-ignore").forEach(details => {
+        details.addEventListener("toggle", () => {
+            if (!details.open) return;
+            panel.querySelectorAll("details.itf-units[open], details.itf-ignore[open]").forEach(other => {
+                if (other !== details) other.open = false;
+            });
+        });
     });
     find(".itf-ally").value = settings.allyId;
     find(".itf-ally").addEventListener("change", event => {
@@ -461,9 +723,33 @@
         settings.level = Number(event.target.value);
         saveSettings();
     });
+    find(".itf-max-own-tabs").value = String(settings.maxOwnTabs);
+    find(".itf-max-own-tabs").addEventListener("change", event => {
+        const value = Number.parseInt(event.target.value, 10);
+        if (!Number.isInteger(value) || value < 1) {
+            event.target.value = String(settings.maxOwnTabs);
+            return;
+        }
+        settings.maxOwnTabs = value;
+        saveSettings();
+    });
     find(".itf-refresh").value = String(settings.refresh);
     find(".itf-refresh").addEventListener("change", event => {
         settings.refresh = Number(event.target.value);
+        saveSettings();
+    });
+    find(".itf-fetch").addEventListener("click", () => {
+        fetchAttacks();
+    });
+    find(".itf-send-window").value = String(settings.sendWindow);
+    find(".itf-send-window").addEventListener("change", event => {
+        const value = Number.parseInt(event.target.value, 10);
+        if (!Number.isInteger(value) || value < 1) {
+            event.target.value = String(settings.sendWindow);
+            return;
+        }
+        settings.sendWindow = value;
+        for (const attack of attacks.values()) attack.calculatedUntil = attack.calculatedAt + value * 60 * 1000;
         saveSettings();
     });
     panel.querySelectorAll(".itf-units input").forEach(checkbox => {
@@ -473,13 +759,65 @@
             saveSettings();
         });
     });
-    tbody.addEventListener("click", event => {
-        const button = event.target.closest(".itf-copy");
-        const attack = button && attacks.get(button.dataset.id);
-        if (!attack) return;
-        const { others } = findOptions(attack);
-        if (others.length) copyText(buildClipboardText(attack, others));
+    function renderIgnoreList() {
+        find(".itf-ignore-list").innerHTML = `<table class="itf-ignore-table"><tbody>` + settings.ignored.map((entry, index) =>
+            `<tr><td>${escapeHtml(entry.key)}</td><td>${escapeHtml(entry.value || "")}</td>` +
+            `<td><button type="button" class="btn itf-ignore-remove" data-index="${index}" title="Eintrag entfernen" aria-label="Eintrag entfernen">${trashIcon}</button></td></tr>`
+        ).join("") + `</tbody></table>`;
+    }
+
+    find(".itf-ignore-add").addEventListener("click", () => {
+        const key = find(".itf-ignore-key").value.trim();
+        const value = find(".itf-ignore-value").value.trim();
+        if (!/^\d+$/.test(key) || settings.ignored.some(entry => entry.key === key)) {
+            UI.ErrorMessage("Bitte eine numerische, noch nicht vorhandene ID eingeben.");
+            return;
+        }
+        settings.ignored.push({ key, value });
+        save("ignored", settings.ignored);
+        saveSettings();
+        find(".itf-ignore-key").value = "";
+        find(".itf-ignore-value").value = "";
+        renderIgnoreList();
     });
+    find(".itf-ignore-list").addEventListener("click", event => {
+        const button = event.target.closest(".itf-ignore-remove");
+        if (!button) return;
+        settings.ignored.splice(Number(button.dataset.index), 1);
+        save("ignored", settings.ignored);
+        saveSettings();
+        renderIgnoreList();
+    });
+    renderIgnoreList();
+
+    tbody.addEventListener("click", event => {
+        const selfButton = event.target.closest(".itf-self");
+        if (selfButton) {
+            copyText(selfButton.dataset.sendAt);
+            return;
+        }
+        const copyButton = event.target.closest(".itf-copy");
+        const attack = copyButton && attacks.get(copyButton.dataset.id);
+        if (attack) {
+            const { others } = findOptions(attack);
+            if (others.length) copyText(buildClipboardText(attack, others));
+            return;
+        }
+        const deleteButton = event.target.closest(".itf-delete");
+        if (deleteButton) {
+            const id = String(deleteButton.dataset.id);
+            if (!settings.ignoredIds.includes(id)) settings.ignoredIds.push(id);
+            save("ignoredIds", settings.ignoredIds);
+            attacks.delete(id);
+            lastHtml = "";
+            saveSettings();
+        }
+    });
+
+    if (settings.position && Number.isFinite(Number(settings.position.left)) && Number.isFinite(Number(settings.position.top))) {
+        panel.style.left = `${Number(settings.position.left)}px`;
+        panel.style.top = `${Number(settings.position.top)}px`;
+    }
 
     applySnapshot(parseTable(document.querySelector("#incomings_table")) || new Map());
     tick();
@@ -487,6 +825,9 @@
 
     const counter = document.querySelector("#incomings_amount");
     if (counter) {
-        new MutationObserver(tick).observe(counter, { childList: true, characterData: true, subtree: true });
+        new MutationObserver(() => queueAttackFetch("Angriffszähler-Mutation")).observe(
+            counter,
+            { childList: true, characterData: true, subtree: true }
+        );
     }
 })();
