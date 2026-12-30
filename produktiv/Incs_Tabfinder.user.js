@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.0
+// @version      1.2.23
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -59,12 +59,13 @@ Verhalten:
         level: 0,
         units: UNITS.map(unit => unit.id),
         refresh: 0,
+        active: true,
         sendWindow: 5,
         maxOwnTabs: 6,
         ignored: load("ignored", []),
         ignoredIds: load("ignoredIds", []),
-        position: { left: 0, top: Math.round(window.innerHeight / 2) },
-        collapsed: false,
+        position: { left: 10, top: Math.round(window.innerHeight * 0.75) },
+        collapsed: true,
         ...load("settings", {})
     };
     if (settings.allyId === "0") settings.allyId = "";
@@ -91,6 +92,7 @@ Verhalten:
     let tribeLoading = false;
     let fetching = false;
     let fetchTimer = null;
+    let nextAutoFetchAt = null;
     let fetchRequestedAt = 0;
     let blocked = false;
     let errorText = "";
@@ -241,6 +243,7 @@ Verhalten:
     }
 
     async function fetchAttacks() {
+        if (!settings.active) return;
         if (fetching || blocked) {
             queueAttackFetch("Abruf läuft noch");
             return;
@@ -271,12 +274,14 @@ Verhalten:
             errorText = `Angriffe: ${error.message}`;
         }
         lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
+        if (settings.refresh > 0) nextAutoFetchAt = getNextAutoFetchAt();
         fetching = false;
         console.log("[Incs Tabfinder] Angriffsübersicht laden beendet.");
         render();
     }
 
     function queueAttackFetch(reason = "Angriffszähler geändert") {
+        if (!settings.active) return;
         if (blocked) return;
         if (fetching) {
             clearTimeout(fetchTimer);
@@ -298,10 +303,14 @@ Verhalten:
     }
 
     function needsFetch() {
-        if (fetching || blocked) return false;
-        if (settings.refresh > 0 && Date.now() - lastSync.at >= settings.refresh * 1000) {
-            queueAttackFetch(`Periodisches Nachladen nach ${settings.refresh}s`);
-            return true;
+        if (!settings.active || fetching || blocked) return false;
+        if (settings.refresh > 0) {
+            if (nextAutoFetchAt === null) nextAutoFetchAt = getNextAutoFetchAt();
+            if (Date.now() >= nextAutoFetchAt) {
+                nextAutoFetchAt = getNextAutoFetchAt();
+                queueAttackFetch(`Periodisches Nachladen nach ${settings.refresh}s mit Jitter`);
+                return true;
+            }
         }
         const counter = readCounter();
         if (counter === null || lastSync.counter === null) return false;
@@ -318,6 +327,14 @@ Verhalten:
         return false;
     }
 
+    function getNextAutoFetchAt() {
+        if (settings.refresh <= 0) return null;
+        const base = settings.refresh * 1000;
+        const jitterLimit = Math.min(1000, base * 0.15);
+        const jitter = (Math.random() * 2 - 1) * jitterLimit;
+        return Date.now() + Math.max(250, base + jitter);
+    }
+
     async function fetchRows(file) {
         const response = await fetch(`/map/${file}.txt`, { credentials: "include" });
         if (!response.ok) throw new Error(`${file}.txt: HTTP ${response.status}`);
@@ -325,6 +342,7 @@ Verhalten:
     }
 
     async function updateTribe() {
+        if (!settings.active) return;
         const allyId = settings.allyId;
         const playerId = String(game_data.player.id);
         const isCurrent = () => tribe?.allyId === allyId && tribe?.playerId === playerId &&
@@ -343,6 +361,7 @@ Verhalten:
             const allyByPlayer = {};
             const allyNameRow = allyRows.find(row => row[0] === allyId);
             const allyName = allyNameRow ? decodeURIComponent(allyNameRow[1].replace(/\+/g, " ")) : "";
+            const allyTag = allyNameRow ? decodeURIComponent(allyNameRow[2].replace(/\+/g, " ")) : "";
             for (const [id, name, ally] of playerRows) {
                 allyByPlayer[id] = ally;
                 if ((allyId && ally === allyId) || id === playerId) {
@@ -356,7 +375,7 @@ Verhalten:
             for (const row of villageRows) {
                 villageById[row[0]] = { id: row[0], x: +row[2], y: +row[3], player: row[4] };
             }
-            tribe = prepareTribeCache({ allyId, playerId, allyName, fetchedAt: Date.now(), players, allyByPlayer, villages, villageById });
+            tribe = prepareTribeCache({ allyId, playerId, allyName, allyTag, fetchedAt: Date.now(), players, allyByPlayer, villages, villageById });
             save("tribe", tribe);
         } catch (error) {
             errorText = `Stammesdaten: ${error.message}`;
@@ -372,6 +391,7 @@ Verhalten:
     }
 
     function findOptions(attack) {
+        if (!settings.active) return { own: [], others: [] };
         const now = serverNow();
         const windowStart = attack.calculatedAt || now;
         const windowEnd = windowStart + settings.sendWindow * 60 * 1000;
@@ -455,27 +475,45 @@ Verhalten:
 
     const style = document.createElement("style");
     style.textContent = `
-        #itf-panel { position: fixed; left: 0; top: 50%; width: 540px; height: 50vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
+        #itf-panel, #itf-panel * { box-sizing: border-box; }
+        #itf-panel { position: fixed; left: 0; top: 22%; width: 560px; height: 62vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
             display: flex; flex-direction: column; background: #f4e4bc; border: 2px solid #7d510f; border-left: 0;
-            border-radius: 0 6px 6px 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-size: 11px; text-align: left; }
+            border-radius: 0 6px 6px 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-family: Verdana, Arial, sans-serif; font-size: 11px; line-height: normal; text-align: left; }
         #itf-panel.itf-collapsed { width: auto; height: auto; }
         #itf-panel.itf-collapsed .itf-controls, #itf-panel.itf-collapsed .itf-body, #itf-panel.itf-collapsed .itf-status { display: none; }
         .itf-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px;
             background: #c1a264; font-weight: bold; cursor: pointer; }
+        .itf-title-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        .itf-title-name { white-space: nowrap; }
+        .itf-title-actions { display: flex; align-items: center; align-self: stretch; gap: 4px; }
+        #itf-panel .itf-reset { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 3px; border: 0; background: transparent !important; color: #d32f2f; }
+        #itf-panel .itf-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; line-height: 24px; }
+        #itf-panel .itf-power { width: 28px; height: 14px; min-height: 14px; padding: 0; margin: 0; border: 0; background: transparent !important; cursor: pointer; box-shadow: none; }
+        #itf-panel .itf-power-track { display: block; width: 28px; height: 14px; border: 1px solid #4f4f4f; border-radius: 7px; background: #777; padding: 1px; box-sizing: border-box; }
+        #itf-panel .itf-power-knob { display: block; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: transform .12s ease; }
+        #itf-panel .itf-power.itf-on .itf-power-track { background: #2e9e2e !important; border-color: #145b14 !important; }
+        #itf-panel .itf-power.itf-off .itf-power-track { background: #d32f2f !important; border-color: #7a1818 !important; }
+        .itf-power.itf-on .itf-power-knob { transform: translateX(14px); }
+        .itf-auto-status { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+        .itf-auto-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #333; }
+        .itf-auto-dot.itf-on { background: #2e9e2e; }
+        .itf-auto-dot.itf-off { background: #d32f2f; }
         .itf-controls { display: grid; gap: 4px; padding: 5px 8px; }
         .itf-controls-row { display: grid; align-items: center; width: 100%; }
         .itf-controls-row.first-info { grid-template-columns: 25% 75%; column-gap: 0; }
         .itf-controls-row.fetch-row { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 0; }
-        .itf-controls-row.first-info > *, .itf-controls-row.fetch-row > * { min-width: 0; height: 22px; display: flex; align-items: center; gap: 3px; overflow: hidden; padding: 0 6px; white-space: nowrap; }
+        .itf-controls-row.first-info > *, .itf-controls-row.fetch-row > * { min-width: 0; height: 22px; display: flex; align-items: center; gap: 2px; overflow: hidden; padding: 0 2px; white-space: nowrap; }
+        .itf-controls-row.fetch-row > :first-child { padding-left: 0; }
         .itf-controls-row.first-info > * + *, .itf-controls-row.fetch-row > * + * { border-left: 1px solid #9d7a3e; }
         .itf-controls-row.fetch-row > :last-child { border-right: 0; }
         .itf-controls-row input[type="text"] { width: 42px; }
-        .itf-controls-row input[type="number"] { width: 38px; }
+        #itf-panel .itf-controls-row input[type="number"] { width: 38px !important; min-width: 38px; max-width: 38px; }
+        #itf-panel .itf-send-window { margin-right: 1px; }
         .itf-controls-row select { max-width: 48px; }
         .itf-controls-row:first-child > :first-child { padding-left: 0; }
         .itf-controls-row:first-child > :last-child { border-right: 0; padding-right: 0; }
-        .itf-controls-row.submenu-row { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
-        .itf-controls input[type="text"], .itf-controls input[type="number"] { width: 50px; }
+        .itf-controls-row.submenu-row { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; border-top: 1px solid #9d7a3e; padding-top: 4px; }
+        .itf-controls input[type="text"] { width: 50px; }
         .itf-units, .itf-ignore { position: relative; }
         .itf-units, .itf-ignore { position: relative; }
         .itf-units summary, .itf-ignore summary { cursor: pointer; }
@@ -498,19 +536,19 @@ Verhalten:
         .itf-ignore-table input { width: 100%; min-width: 0; box-sizing: border-box; }
         .itf-ignore-table td:nth-child(2) input { width: 116px !important; }
         .itf-ignore-table .itf-ignore-add { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; }
-        .itf-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; padding: 3px 8px; color: #603000; }
+        .itf-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; padding: 4px 8px; border-top: 1px solid #9d7a3e; background: #ead99f; color: #603000; }
         .itf-status-left { text-align: left; white-space: nowrap; }
         .itf-status-right { display: flex; align-items: center; justify-content: flex-end; gap: 5px; white-space: nowrap; }
         .itf-fetch { min-height: 22px; padding: 1px 5px; font-size: 10px; white-space: nowrap; }
         .itf-body { flex: 1; min-height: 0; overflow: auto; }
         .itf-body table { width: 100%; border-collapse: collapse; }
         .itf-body table { table-layout: fixed; }
-        .itf-body th { position: sticky; top: 0; z-index: 1; background: #c1a264; padding: 3px 4px; text-align: left; }
-        .itf-body td { padding: 3px 4px; vertical-align: middle; border-bottom: 1px solid #c1a264; }
+        #itf-panel .itf-body th { position: sticky; top: 0; z-index: 1; height: 30px; background: #c1a264; padding: 3px 4px; text-align: left; white-space: nowrap; overflow: visible; text-overflow: clip; font-family: Verdana, Arial, sans-serif; font-size: 11px; font-weight: bold; line-height: 24px; }
+        #itf-panel .itf-body td { height: 34px; padding: 3px 4px; vertical-align: middle; border-bottom: 1px solid #c1a264; font-family: Verdana, Arial, sans-serif; font-size: 11px; }
         .itf-body th:nth-child(1), .itf-body td:nth-child(1) { width: 38px; text-align: center; }
         .itf-body th:nth-child(2), .itf-body td:nth-child(2) { width: 62px; white-space: nowrap; }
-        .itf-body th:nth-child(3), .itf-body td:nth-child(3) { width: 50px; text-align: center; }
-        .itf-body th:nth-child(5), .itf-body td:nth-child(5) { width: 82px; }
+        .itf-body th:nth-child(3), .itf-body td:nth-child(3) { width: 56px; text-align: center; }
+        .itf-body th:nth-child(5), .itf-body td:nth-child(5) { width: 110px; white-space: nowrap; }
         .itf-body th:nth-child(6), .itf-body td:nth-child(6) { width: 40px; text-align: center; }
         .itf-body td:nth-child(6) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
         .itf-body th:nth-child(6) { border-left: 1px solid #9d7a3e; }
@@ -519,9 +557,12 @@ Verhalten:
         .itf-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
         .itf-options { display: flex; flex-wrap: wrap; gap: 2px; }
         .itf-options a { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px !important; font-size: 10px !important; }
+        #itf-panel .itf-options { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+        #itf-panel .itf-options .btn { display: inline-flex; align-items: center; white-space: nowrap; }
         .itf-options img { width: 14px; height: 14px; }
         .itf-none { color: #d32f2f; font-weight: bold; font-size: 14px; }
-        .itf-delete, .itf-ignore-remove, .itf-ignore-add { width: 24px; height: 24px; min-height: 24px; justify-content: center; padding: 0; border: 0; background: transparent; }
+        #itf-panel .btn, #itf-panel button { height: 24px; margin: 0; padding: 1px 5px; border: 1px solid #9a7437; border-radius: 3px; background: linear-gradient(#fff9e8, #ead6a2) !important; color: #2c1d0b !important; box-shadow: none !important; text-shadow: none !important; font-family: Verdana, Arial, sans-serif !important; font-size: 10px !important; font-weight: normal !important; line-height: 16px; }
+        #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { width: 24px; min-height: 24px; justify-content: center; padding: 0; border: 0; background: transparent !important; }
         .itf-body th:nth-child(6) { font-family: sans-serif; font-size: 16px; font-weight: normal; text-transform: none; }
     `;
     document.head.appendChild(style);
@@ -529,7 +570,20 @@ Verhalten:
     const panel = document.createElement("div");
     panel.id = "itf-panel";
     panel.innerHTML = `
-        <div class="itf-title"><span>Tabfinder <span class="itf-count"></span></span><span class="itf-toggle"></span></div>
+        <div class="itf-title">
+            <div class="itf-title-left">
+                <button type="button" class="itf-power" title="Tabfinder ein-/ausschalten" aria-label="Tabfinder ein-/ausschalten"><span class="itf-power-track"><span class="itf-power-knob"></span></span></button>
+                <span class="itf-title-name">Tabfinder /</span>
+                <span class="itf-auto-status"><span class="itf-auto-dot"></span> Auto Fetch</span>
+                <span class="itf-count"></span>
+            </div>
+            <div class="itf-title-actions">
+                <button type="button" class="itf-reset" title="Tabelle zurücksetzen" aria-label="Tabelle zurücksetzen">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1920" width="14" height="14" aria-hidden="true"><path d="M960 0v213.333c411.627 0 746.667 334.934 746.667 746.667S1371.627 1706.667 960 1706.667 213.333 1371.733 213.333 960c0-197.013 78.4-382.507 213.334-520.747v254.08H640V106.667H53.333V320h191.04C88.64 494.08 0 720.96 0 960c0 529.28 430.613 960 960 960s960-430.72 960-960S1489.387 0 960 0" fill="#d32f2f" fill-rule="evenodd"/></svg>
+                </button>
+                <span class="itf-toggle"></span>
+            </div>
+        </div>
         <div class="itf-controls">
             <div class="itf-controls-row first-info">
                 <label>Stammes-ID <input type="text" inputmode="numeric" class="itf-ally"></label>
@@ -576,6 +630,11 @@ Verhalten:
 
     function render() {
         panel.classList.toggle("itf-collapsed", settings.collapsed);
+        find(".itf-power").classList.toggle("itf-on", settings.active);
+        find(".itf-power").classList.toggle("itf-off", !settings.active);
+        find(".itf-power").setAttribute("aria-pressed", String(settings.active));
+        find(".itf-auto-dot").classList.toggle("itf-on", settings.refresh > 0);
+        find(".itf-auto-dot").classList.toggle("itf-off", settings.refresh === 0);
         find(".itf-toggle").textContent = settings.collapsed ? "▲" : "▼";
 
         const seconds = new Map();
@@ -588,21 +647,27 @@ Verhalten:
             .filter(entry => entry.level >= settings.level)
             .sort((a, b) => a.attack.arrival - b.attack.arrival);
 
-        find(".itf-count").textContent = `(${visible.length}/${attacks.size})`;
+        find(".itf-count").textContent = `(${visible.length} ${visible.length === 1 ? "Tab in der Liste" : "Tabs in der Liste"})`;
         const tribeInfo = tribe && tribe.allyId === settings.allyId
             ? `Stamm: ${Object.keys(tribe.players).length} Spieler, ${tribe.villages.length} Dörfer (${new Date(tribe.fetchedAt).toLocaleTimeString("de-DE")})`
             : "Stammesdaten fehlen noch";
         const tribeFetchedAt = tribe?.fetchedAt ? new Date(tribe.fetchedAt).toLocaleString("de-DE", {
             day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit"
         }) : "noch nicht geladen";
-        const tribeName = tribe?.allyName || (allyId ? `Stamm ${allyId}` : "Eigene Dörfer");
-        find(".itf-tribe-info").textContent = `${tribeName}: ${Object.keys(tribe?.players || {}).length} Spieler, ${tribe?.villages?.length || 0} Dörfer (Zuletzt aktualisiert: ${tribeFetchedAt})` +
-            (errorText ? ` | ${errorText}` : "");
-        const secondsSinceFetch = Math.max(0, Math.floor((Date.now() - lastSync.at) / 1000));
-        const secondsUntilFetch = settings.refresh > 0
-            ? Math.max(0, settings.refresh - (secondsSinceFetch % settings.refresh))
-            : 0;
-        find(".itf-fetch-countdown").textContent = `Letzter / Nächster Fetch: vor ${secondsSinceFetch}s / in ${secondsUntilFetch}s`;
+        const tribeName = tribe?.allyTag || tribe?.allyName || (settings.allyId ? `Stamm ${settings.allyId}` : "Eigene Dörfer");
+        find(".itf-tribe-info").textContent = `${tribeName}: ${Object.keys(tribe?.players || {}).length} Spieler, ${tribe?.villages?.length || 0} Dörfer (${tribeFetchedAt})`;
+        if (!settings.active) {
+            find(".itf-fetch-countdown").textContent = "Letzter / Nächster Fetch: pausiert";
+            find(".itf-fetch-countdown").title = "Skript ist inaktiv";
+            return;
+        } else {
+            const secondsSinceFetch = Math.max(0, Math.floor((Date.now() - lastSync.at) / 1000));
+            const secondsUntilFetch = settings.refresh > 0 && nextAutoFetchAt !== null
+                ? Math.max(0, (nextAutoFetchAt - Date.now()) / 1000)
+                : 0;
+            find(".itf-fetch-countdown").textContent = `Letzter / Nächster Fetch: vor ${secondsSinceFetch}s / in ${secondsUntilFetch}s`;
+            find(".itf-fetch-countdown").title = "Letzter / Nächster";
+        }
         find(".itf-fetch-countdown").title = "Letzter / Nächster";
         if (settings.collapsed) return;
 
@@ -626,7 +691,7 @@ Verhalten:
                 <td>${tribeButton}</td>
                 <td><button type="button" class="btn itf-delete" data-id="${escapeHtml(attack.id)}" title="Angriff ignorieren" aria-label="Angriff ignorieren">${trashIcon}</button></td>
             </tr>`;
-        }).join("") || '<tr><td colspan="6">Keine Angriffe.</td></tr>';
+        }).join("");
 
         // Unverändertes HTML nicht ersetzen, damit Klicks und Tooltips nicht unterbrochen werden.
         if (html !== lastHtml) {
@@ -636,6 +701,13 @@ Verhalten:
     }
 
     function tick() {
+        if (!settings.active) {
+            const count = attacks.size;
+            find(".itf-count").textContent = `(${count} ${count === 1 ? "Tab in der Liste" : "Tabs in der Liste"})`;
+            find(".itf-fetch-countdown").textContent = "Letzter / Nächster Fetch: pausiert";
+            find(".itf-fetch-countdown").title = "Skript ist inaktiv";
+            return;
+        }
         console.log("[Incs Tabfinder] Berechnung gestartet.");
         const now = serverNow();
         for (const [id, attack] of attacks) {
@@ -658,7 +730,7 @@ Verhalten:
     }
 
     find(".itf-title").addEventListener("pointerdown", event => {
-        if (event.target.closest(".itf-toggle")) return;
+        if (event.target.closest(".itf-toggle, .itf-power")) return;
         const title = event.currentTarget;
         const rect = panel.getBoundingClientRect();
         const startX = event.clientX;
@@ -684,6 +756,22 @@ Verhalten:
         };
         title.addEventListener("pointermove", move);
         title.addEventListener("pointerup", up);
+    });
+    find(".itf-power").addEventListener("click", event => {
+        event.stopPropagation();
+        settings.active = !settings.active;
+        if (!settings.active) {
+            clearTimeout(fetchTimer);
+            fetchTimer = null;
+        }
+        saveSettings();
+    });
+    find(".itf-reset").addEventListener("click", event => {
+        event.stopPropagation();
+        attacks = new Map();
+        lastHtml = "";
+        find(".itf-count").textContent = "(0 Tabs in der Liste)";
+        render();
     });
     find(".itf-toggle").addEventListener("click", () => {
         settings.collapsed = !settings.collapsed;
@@ -736,6 +824,7 @@ Verhalten:
     find(".itf-refresh").value = String(settings.refresh);
     find(".itf-refresh").addEventListener("change", event => {
         settings.refresh = Number(event.target.value);
+        nextAutoFetchAt = settings.refresh > 0 ? getNextAutoFetchAt() : null;
         saveSettings();
     });
     find(".itf-fetch").addEventListener("click", () => {
