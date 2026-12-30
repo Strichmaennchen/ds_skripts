@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.6.0
+// @version      1.6.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -350,8 +350,7 @@ $(function () {
     setHeaderStatus(
       $('#incomings_table input[name="label"]').first().closest("th"),
       "raussteller-rename-status",
-      `Rename: ${format("auto_rename_last")} / ${format("auto_rename_next")}`,
-      "Letzter / Nächster"
+      `Letzter / Nächster Rename: ${format("auto_rename_last")} / ${format("auto_rename_next")}`
     );
   }
   function getNextAutoRenameAt() {
