@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Raussteller
-// @version      1.5.0
+// @version      1.6.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Raussteller.user.js
 // @match        https://*.die-staemme.de/game.php?
@@ -19,9 +19,12 @@ $(function () {
     cycleIntervalMin: 12,
     cycleIntervalMax: 17,
     autoRename: "false",
+    autoRenameMinutes: 5,
+    autoRenameRandom: 10,
     templateGroups: [],
   };
   let autoRenameTimer = null;
+  let firstTickDone = false;
   const storage = localStorage;
   const storagePrefix = "auto_raussteller";
   let groupCatalogPromise;
@@ -293,6 +296,10 @@ $(function () {
         }
       }
 
+      firstTickDone = true;
+      // Neu geplante Rausstellungen können den nächsten Rename verschieben.
+      scheduleAutoRename();
+
       const intervalConfig = JSON.parse(storageGet("config"));
       const minInterval = Number(intervalConfig.cycleIntervalMin);
       const maxInterval = Number(intervalConfig.cycleIntervalMax);
@@ -305,13 +312,24 @@ $(function () {
         : randomInterval(12, 17) * 1000);
     })();
   }
-  function setHeaderStatus(cell, className, text) {
+  function setHeaderStatus(cell, className, text, tooltip) {
     if (!cell.length) return;
-    let status = cell.children("." + className);
+    let status = cell.find("." + className);
     if (!status.length) {
+      let row = cell.children(".raussteller-header-row");
+      if (!row.length) {
+        row = $("<div>").addClass("raussteller-header-row")
+          .css({ display: "flex", "align-items": "center", "justify-content": "space-between" });
+        const content = $("<span>").append(cell.contents());
+        row.append(content).appendTo(cell);
+      }
       status = $("<span>").addClass(className)
-        .css({ float: "right", "margin-left": "12px", "white-space": "nowrap" })
-        .appendTo(cell);
+        .css({ "margin-left": "auto", "padding-left": "12px", "white-space": "nowrap" })
+        .appendTo(row);
+      if (tooltip) {
+        status.attr("title", tooltip);
+        UI.ToolTip(status);
+      }
     }
     status.text(text);
   }
@@ -332,11 +350,33 @@ $(function () {
     setHeaderStatus(
       $('#incomings_table input[name="label"]').first().closest("th"),
       "raussteller-rename-status",
-      `Letzter / Nächster Rename: ${format("auto_rename_last")} / ${format("auto_rename_next")}`
+      `Rename: ${format("auto_rename_last")} / ${format("auto_rename_next")}`,
+      "Letzter / Nächster"
     );
   }
   function getNextAutoRenameAt() {
-    return getServerNow() + randomInterval(290, 310) * 1000;
+    const config = JSON.parse(storageGet("config"));
+    const interval = Number(config.autoRenameMinutes) * 60;
+    const random = Number(config.autoRenameRandom);
+    return getServerNow() + Math.max(30, randomInterval(interval - random, interval + random)) * 1000;
+  }
+  // Das Neuladen beim Umbenennen darf das Öffnen eines Rausstell-Tabs nicht stören.
+  function getSafeRenameAt(wantedAt) {
+    const config = JSON.parse(storageGet("config"));
+    if (config.running !== "true") return wantedAt;
+
+    const blockedRanges = Object.values(JSON.parse(storageGet("planned_atts", "{}"))).flat()
+      .filter(attack => !["sending", "sended", "canceled", "blocked"].includes(attack.flag))
+      .map(attack => {
+        const prepareAt = getAttackSchedule(attack, config).launchAt - 15000;
+        return { from: prepareAt - 20000, to: prepareAt + 5000 };
+      })
+      .sort((a, b) => a.from - b.from);
+
+    return blockedRanges.reduce(
+      (renameAt, range) => renameAt >= range.from && renameAt < range.to ? range.to : renameAt,
+      wantedAt
+    );
   }
   function scheduleAutoRename() {
     clearTimeout(autoRenameTimer);
@@ -347,12 +387,12 @@ $(function () {
     }
     // Der Zeitpunkt wird gespeichert, weil das Umbenennen die Seite neu lädt.
     let nextAt = Number(storageGet("auto_rename_next", 0));
-    if (!nextAt) {
-      nextAt = getNextAutoRenameAt();
-      storageSet("auto_rename_next", nextAt);
-    }
+    if (!nextAt) nextAt = getNextAutoRenameAt();
+    else if (nextAt < getServerNow()) nextAt = getServerNow() + 2000;
+    nextAt = getSafeRenameAt(nextAt);
+    storageSet("auto_rename_next", nextAt);
     updateAutoRenameStatus();
-    autoRenameTimer = setTimeout(runAutoRename, Math.max(2000, nextAt - getServerNow()));
+    autoRenameTimer = setTimeout(runAutoRename, Math.max(0, nextAt - getServerNow()));
   }
   function runAutoRename() {
     // Ein anderer Tab kann inzwischen umbenannt oder die Option deaktiviert haben.
@@ -360,6 +400,15 @@ $(function () {
       JSON.parse(storageGet("config")).autoRename !== "true" ||
       Number(storageGet("auto_rename_next", 0)) > getServerNow() + 1000
     ) {
+      scheduleAutoRename();
+      return;
+    }
+    const now = getServerNow();
+    // Nach dem Laden erst umbenennen, wenn die Angriffe einmal eingelesen wurden.
+    const safeAt = autoRun && !firstTickDone ? now + 2000 : getSafeRenameAt(now);
+    if (safeAt > now) {
+      add_log("Auto Rename verschoben, Rausstellen hat Vorrang.");
+      storageSet("auto_rename_next", safeAt);
       scheduleAutoRename();
       return;
     }
@@ -802,23 +851,33 @@ $(function () {
     return false;
   }
 
+  function groupMatchesAttack(templateGroup, attackName, villageId, villageGroups) {
+    const rules = (templateGroup.rules || []).filter(rule =>
+      String(rule.value || "").trim() !== ""
+    );
+    if (!rules.length) return true;
+
+    const results = rules.map(rule => ruleMatchesAttack(rule, attackName, villageId, villageGroups));
+    return templateGroup.logic === "or" ? results.some(Boolean) : results.every(Boolean);
+  }
+
+  function getIgnoreReason(attackName, villageId, templateGroups, groupData) {
+    const villageGroups = groupData?.groupIdsByVillage.get(String(villageId)) || new Set();
+    const groups = templateGroups || [];
+    const templateMissing = !groups.some(group => group.template) || groups.some(group =>
+      !group.template && groupMatchesAttack(group, attackName, villageId, villageGroups)
+    );
+    return templateMissing
+      ? "Keine Vorlage ausgewählt"
+      : "Durch Filter ignoriert, wird nicht rausgestellt";
+  }
+
   function resolveTemplateForAttack(attackName, villageId, templateGroups, groupData) {
     const villageGroups = groupData?.groupIdsByVillage.get(String(villageId)) || new Set();
 
     for (const templateGroup of templateGroups || []) {
       if (!templateGroup.template) continue;
-      const rules = (templateGroup.rules || []).filter(rule =>
-        String(rule.value || "").trim() !== ""
-      );
-
-      if (!rules.length) return templateGroup.template;
-
-      const results = rules.map(rule => ruleMatchesAttack(rule, attackName, villageId, villageGroups));
-      const matches = templateGroup.logic === "or"
-        ? results.some(Boolean)
-        : results.every(Boolean);
-
-      if (matches) return templateGroup.template;
+      if (groupMatchesAttack(templateGroup, attackName, villageId, villageGroups)) return templateGroup.template;
     }
 
     return "";
@@ -861,7 +920,7 @@ $(function () {
       const resolvedTemplate = resolveTemplateForAttack(attackName, villageId, config.templateGroups, groupData);
       if (!resolvedTemplate) {
         add_log(`Eingehender Angriff passt zu keiner Vorlagengruppe: ${attackName}`);
-        markRausstellerFilterIgnored(row);
+        markRausstellerFilterIgnored(row, getIgnoreReason(attackName, villageId, config.templateGroups, groupData));
         continue;
       }
 
@@ -1007,15 +1066,16 @@ $(function () {
     UI.ToolTip(icon);
   }
 
-  function markRausstellerFilterIgnored(row) {
+  function markRausstellerFilterIgnored(row, reason) {
     const firstCell = $("td", row).first();
     const existingIcon = firstCell.find(".raussteller-icon");
     if (existingIcon.length) {
       existingIcon
         .removeClass("raussteller-icon-normal")
         .addClass("raussteller-icon-filtered")
-        .text("🧤");
-      setRausstellerTooltip(existingIcon, "Durch Filter ignoriert, wird nicht rausgestellt");
+        .text("🧤")
+        .attr("data-ignore-reason", reason);
+      setRausstellerTooltip(existingIcon, reason);
       return;
     }
 
@@ -1023,7 +1083,8 @@ $(function () {
     if (!iconContainer.length) return;
 
     const ignoredIcon = $('<span class="raussteller-icon raussteller-icon-filtered" style="font-size: 18px;">🧤</span>');
-    setRausstellerTooltip(ignoredIcon, "Durch Filter ignoriert, wird nicht rausgestellt");
+    ignoredIcon.attr("data-ignore-reason", reason);
+    setRausstellerTooltip(ignoredIcon, reason);
     iconContainer.children().first().after(ignoredIcon);
   }
   function formatServerTime(timestamp) {
@@ -1089,7 +1150,7 @@ $(function () {
       if (!icon.length) return;
 
       if (icon.hasClass("raussteller-icon-filtered")) {
-        setRausstellerTooltip(icon, "Durch Filter ignoriert, wird nicht rausgestellt");
+        setRausstellerTooltip(icon, icon.attr("data-ignore-reason"));
         return;
       }
 
@@ -1307,15 +1368,17 @@ $(function () {
     var option_link = $("<a>")
       .attr("href", "#")
       .attr("id", "option_link")
-      .text("Raus!")
       .click(function () {
         toggleSettingsVisibility();
       });
-    $("<span>")
-      .attr("title", "Auto_Raussteller Status")
-      .attr("id", "status_symbol")
-      .attr("class", getSymbolStatus())
-      .prependTo(option_link);
+    option_link.append(
+      $("<span>").attr("title", "Auto_Raussteller Status").attr("id", "status_symbol")
+        .attr("class", getSymbolStatus()),
+      "Rausstellen / ",
+      $("<span>").attr("title", "Auto Rename Status").attr("id", "rename_status_symbol")
+        .attr("class", getRenameSymbolStatus()),
+      "Rename"
+    );
     $("#menu_row").prepend(
       $("<td>").attr("class", "menu-item").append(option_link)
     );
@@ -1403,6 +1466,9 @@ $(function () {
       .raussteller-interval-range { display: flex; align-items: center; gap: 6px; }
       .raussteller-interval-range > span { width: 28px; flex: none; }
       .raussteller-interval-range .input { flex: 1; width: 0; min-width: 0; }
+      .raussteller-rename-range { display: flex; align-items: center; gap: 6px; }
+      .raussteller-rename-range input[type="checkbox"] { flex: none; margin: 0; }
+      .raussteller-rename-range .input { flex: 1; width: 0; min-width: 0; }
       .raussteller-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 8px 8px; }
       .raussteller-template-groups { display: grid; gap: 6px; }
       .raussteller-template-group-card { border: 1px solid #c1a264; background: rgba(255,255,255,.22); padding: 6px; }
@@ -1812,20 +1878,51 @@ $(function () {
     addRow($("<span>").text("Rausstell-Ziel:"), inputTarget);
     const chooseTemplate = $("<a>").addClass("btn").attr("target", "_blank").attr("rel", "noopener")
       .attr("href", TribalWars.buildURL("GET", "place", { mode: "templates" })).text("Truppen Vorlagen");
+    function onAutoRenameChanged() {
+      storage.removeItem(storagePrefix + "auto_rename_next");
+      if (getPageAttribute("screen") === "overview_villages" && getPageAttribute("mode") === "incomings") {
+        scheduleAutoRename();
+      }
+    }
     const checkbox_auto_rename = $("<input>")
       .attr("type", "checkbox")
-      .attr("aria-label", "Auto Rename alle ~5min")
+      .attr("aria-label", "Auto Rename aktiv")
       .prop("checked", JSON.parse(storageGet("config")).autoRename === "true")
       .on("change", function () {
         const currentConfig = JSON.parse(storageGet("config"));
         currentConfig.autoRename = String(this.checked);
         storageSet("config", JSON.stringify(currentConfig));
-        storage.removeItem(storagePrefix + "auto_rename_next");
-        if (getPageAttribute("screen") === "overview_villages" && getPageAttribute("mode") === "incomings") {
-          scheduleAutoRename();
-        }
+        $("#rename_status_symbol").attr("class", getRenameSymbolStatus());
+        onAutoRenameChanged();
       });
-    addRow($("<span>").text("Auto Rename alle ~5min?"), checkbox_auto_rename);
+    function createAutoRenameInput(key, min, label) {
+      return $("<input>")
+        .attr({ type: "number", min, step: 1, "aria-label": label })
+        .addClass("input")
+        .val(JSON.parse(storageGet("config"))[key])
+        .on("change", function () {
+          const currentConfig = JSON.parse(storageGet("config"));
+          const value = Number($(this).val());
+          if ($(this).val() === "" || !Number.isInteger(value) || value < min) {
+            $(this).val(currentConfig[key]);
+            return;
+          }
+          currentConfig[key] = value;
+          storageSet("config", JSON.stringify(currentConfig));
+          onAutoRenameChanged();
+        });
+    }
+    const autoRenameLabel = $("<span>").text("Auto Rename alle Xmin?")
+      .attr("title", "Benennt jede X Minuten +/- Random die Angriffe um");
+    const autoRenameInputs = $("<div>").addClass("raussteller-rename-range raussteller-field").append(
+      checkbox_auto_rename,
+      $("<span>").text("Intervall"),
+      createAutoRenameInput("autoRenameMinutes", 1, "Intervall in Minuten"),
+      $("<span>").text("Random").attr("title", "+/- Sekunden"),
+      createAutoRenameInput("autoRenameRandom", 0, "Random in Sekunden (+/-)")
+    );
+    addRow(autoRenameLabel, autoRenameInputs);
+    UI.ToolTip(autoRenameLabel);
     addRow($("<span>").text("Debugmodus:"), select_debug);
     // Aktionsleiste
     const actions = $("<div>").addClass("raussteller-actions").appendTo(settingsDiv);
@@ -1938,6 +2035,11 @@ $(function () {
     } else {
       return "icon friend offline";
     }
+  }
+  function getRenameSymbolStatus() {
+    return JSON.parse(storageGet("config")).autoRename === "true"
+      ? "icon friend online"
+      : "icon friend offline";
   }
   function add_log(text) {
     if (JSON.parse(storageGet("config")).debug === "true") {
