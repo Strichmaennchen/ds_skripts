@@ -459,11 +459,10 @@ Verhalten:
         const blocks = [...byPlayer].map(([playerId, list]) => [
             `@${tribe.players[playerId]}`,
             ...list.map(({ village, unit, sendAt }) =>
-                `[${village.x}|${village.y}](${location.origin}/game.php?&village=${village.id}&screen=place&target=${attack.targetId}) -> Um ${formatTime(sendAt)}` +
-                (settings.units.length > 1 ? ` (${unit.name})` : ""))
+                `[${village.x}|${village.y}](<${location.origin}/game.php?&village=${village.id}&screen=place&target=${attack.targetId}>) -> Abschicken um: ${formatTime(sendAt)} (${unit.name} LZ)`)
         ].join("\n"));
         return [
-            `Ziel: ${attack.target.x}|${attack.target.y} | Ankunft: ${formatDateTime(attack.arrival)}`,
+            `**Ziel**: ${attack.target.x}|${attack.target.y}\n**Ankunft**: ${formatDateTime(attack.arrival)}`,
             ...blocks
         ].join("\n\n");
     }
