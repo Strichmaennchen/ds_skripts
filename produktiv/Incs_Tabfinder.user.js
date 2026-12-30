@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.23
+// @version      1.2.24
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
-// @match        https://*.die-staemme.de/game.php*
+// @match        https://*.die-staemme.de/game.php*screen=overview_villages*mode=incomings*
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
@@ -627,6 +627,11 @@ Verhalten:
     const find = selector => panel.querySelector(selector);
     const tbody = find("tbody");
     let lastHtml = "";
+
+    find(".itf-power").classList.add(settings.active ? "itf-on" : "itf-off");
+    find(".itf-power").setAttribute("aria-pressed", String(settings.active));
+    find(".itf-auto-dot").classList.add(settings.refresh > 0 ? "itf-on" : "itf-off");
+    find(".itf-toggle").textContent = settings.collapsed ? "▲" : "▼";
 
     function render() {
         panel.classList.toggle("itf-collapsed", settings.collapsed);
