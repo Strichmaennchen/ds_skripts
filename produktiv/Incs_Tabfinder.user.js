@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.34
+// @version      1.2.33
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -69,6 +69,7 @@ Verhalten:
         ...load("settings", {})
     };
     if (settings.allyId === "0") settings.allyId = "";
+    settings.collapsed = settings.collapsed === true || settings.collapsed === "true";
     settings.sendWindow = Number.isInteger(Number(settings.sendWindow)) && Number(settings.sendWindow) >= 1
         ? Number(settings.sendWindow) : 5;
     settings.ignored = Array.isArray(settings.ignored) ? settings.ignored : [];
@@ -803,6 +804,7 @@ Verhalten:
         find(".itf-count").textContent = "(0 Tabs in der Liste)";
         render();
     });
+    render();
     find(".itf-toggle").addEventListener("click", () => {
         settings.collapsed = !settings.collapsed;
         saveSettings();
