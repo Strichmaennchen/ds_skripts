@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.31
+// @version      1.2.33
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -267,7 +267,15 @@ Verhalten:
             }
             if (!doc.querySelector("#content_value")) throw new Error("Übersicht nicht lesbar.");
             const table = doc.querySelector("#incomings_table");
-            if (!table) throw new Error("Angriffstabelle nicht gefunden.");
+            if (!table) {
+                const liveCounter = readCounter();
+                if (liveCounter === 0) {
+                    attacks = new Map();
+                    lastHtml = "";
+                    render();
+                }
+                throw new Error("Angriffstabelle nicht gefunden.");
+            }
             const snapshot = parseTable(table);
             if (!snapshot) throw new Error("Angriffstabelle nicht lesbar.");
             applySnapshot(snapshot);
@@ -488,7 +496,7 @@ Verhalten:
         .itf-title-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
         .itf-title-name { white-space: nowrap; }
         .itf-title-actions { display: flex; align-items: center; align-self: stretch; gap: 4px; }
-        #itf-panel .itf-reset { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 3px; border: 0; background: transparent !important; color: #d32f2f; }
+        #itf-panel .itf-reset { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 3px; border: 0; background: transparent !important; color: #d32f2f; position: relative; z-index: 3; pointer-events: auto; }
         #itf-panel .itf-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; line-height: 24px; }
         #itf-panel .itf-power { width: 28px; height: 14px; min-height: 14px; padding: 0; margin: 0; border: 0; background: transparent !important; cursor: pointer; box-shadow: none; }
         #itf-panel .itf-power-track { display: block; width: 28px; height: 14px; border: 1px solid #4f4f4f; border-radius: 7px; background: #777; padding: 1px; box-sizing: border-box; }
@@ -524,6 +532,7 @@ Verhalten:
         .itf-units table { width: 140px; table-layout: fixed; border-collapse: collapse; }
         .itf-units table tr { height: 24px; }
         .itf-units table td { height: 24px; padding: 2px 0; border-bottom: 1px solid #c1a264; box-sizing: border-box; white-space: nowrap; }
+        .itf-units table tr:last-child td { border-bottom: 0; }
         .itf-units table td:nth-child(1) { width: 24px; text-align: center; }
         .itf-units table td:nth-child(2) { width: 24px; text-align: center; }
         .itf-units table td:nth-child(3) { width: 92px; overflow: hidden; text-overflow: ellipsis; }
@@ -532,6 +541,7 @@ Verhalten:
             padding: 5px; background: #fff5da; border: 1px solid #7d510f; }
         .itf-ignore-table { width: 246px; table-layout: fixed; border-collapse: collapse; }
         .itf-ignore-table th, .itf-ignore-table td { height: 28px; padding: 2px 4px; border-bottom: 1px solid #c1a264; box-sizing: border-box; }
+        .itf-ignore-table tbody tr:last-child td { border-bottom: 0; }
         .itf-ignore-table th:nth-child(1), .itf-ignore-table td:nth-child(1) { width: 82px; }
         .itf-ignore-table th:nth-child(2), .itf-ignore-table td:nth-child(2) { width: 124px; }
         .itf-ignore-table th:nth-child(3), .itf-ignore-table td:nth-child(3) { width: 40px; text-align: center; border-left: 1px solid #9d7a3e; padding-left: 8px; padding-right: 8px; }
@@ -683,9 +693,10 @@ Verhalten:
         const html = visible.map(({ attack, level }) => {
             const { own, others } = findOptions(attack);
             const ownButtons = own.slice(0, settings.maxOwnTabs).map(({ village, unit, sendAt }) =>
-                `<button type="button" class="btn itf-self" data-send-at="${escapeHtml(formatTime(sendAt))}" ` +
-                `data-village="${escapeHtml(village.id)}" data-target="${escapeHtml(attack.targetId)}" ` +
-                `title="${village.x}|${village.y} – ${unit.name} um ${formatTime(sendAt)}">${unitIcon(unit)}${formatTime(sendAt)}</button>`
+                `<a class="btn itf-self" target="_blank" rel="noopener" ` +
+                `data-send-at="${escapeHtml(formatTime(sendAt))}" ` +
+                `href="${escapeHtml(gameUrl(village.id, `screen=place&target=${attack.targetId}`))}" ` +
+                `title="${village.x}|${village.y} – ${unit.name} um ${formatTime(sendAt)}">${unitIcon(unit)}${formatTime(sendAt)}</a>`
             ).join("") || noOption;
             const players = new Set(others.map(option => option.village.player)).size;
             const tribeButton = others.length
@@ -737,7 +748,7 @@ Verhalten:
     }
 
     find(".itf-title").addEventListener("pointerdown", event => {
-        if (event.target.closest(".itf-toggle, .itf-power")) return;
+        if (event.target.closest(".itf-toggle, .itf-power, .itf-reset")) return;
         const title = event.currentTarget;
         const rect = panel.getBoundingClientRect();
         const startX = event.clientX;
@@ -887,9 +898,9 @@ Verhalten:
     renderIgnoreList();
 
     tbody.addEventListener("click", event => {
-        const selfButton = event.target.closest(".itf-self");
-        if (selfButton) {
-            copyText(selfButton.dataset.sendAt);
+        const selfLink = event.target.closest(".itf-self");
+        if (selfLink) {
+            copyText(selfLink.dataset.sendAt);
             return;
         }
         const copyButton = event.target.closest(".itf-copy");
