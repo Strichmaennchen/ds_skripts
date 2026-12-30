@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.24
+// @version      1.2.31
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -196,7 +196,8 @@ Verhalten:
         const knownUnits = load("units", {});
         const result = new Map();
         for (const row of table.rows) {
-            if (row.dataset.commandType !== "attack") continue;
+            const firstCellText = row.cells[0]?.textContent.trim().toLowerCase() || "";
+            if (row.dataset.commandType !== "attack" && !firstCellText.startsWith("angriff")) continue;
             const checkbox = row.querySelector('input[name^="id_"]');
             if (!checkbox) continue;
             const id = checkbox.name.slice(3);
@@ -239,6 +240,7 @@ Verhalten:
             next.set(id, attack);
         }
         attacks = next;
+        lastHtml = "";
         save("units", Object.fromEntries([...attacks].map(([attackId, attack]) => [attackId, attack.unit])));
     }
 
@@ -551,7 +553,9 @@ Verhalten:
         .itf-body th:nth-child(5), .itf-body td:nth-child(5) { width: 110px; white-space: nowrap; }
         .itf-body th:nth-child(6), .itf-body td:nth-child(6) { width: 40px; text-align: center; }
         .itf-body td:nth-child(6) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
-        .itf-body th:nth-child(6) { border-left: 1px solid #9d7a3e; }
+        #itf-panel .itf-body th:nth-child(6) { border-left: 1px solid #9d7a3e; text-align: center !important; vertical-align: middle !important; }
+        #itf-panel .itf-body td:nth-child(6) { display: table-cell; text-align: center !important; vertical-align: middle !important; }
+        #itf-panel .itf-body td:nth-child(6) .itf-delete { display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; }
         .itf-body tbody tr:nth-child(odd) { background: #fff5da; }
         .itf-body tbody tr:nth-child(even) { background: #e3cd94; }
         .itf-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
@@ -625,7 +629,7 @@ Verhalten:
     document.body.appendChild(panel);
 
     const find = selector => panel.querySelector(selector);
-    const tbody = find("tbody");
+    const tbody = find(".itf-body tbody");
     let lastHtml = "";
 
     find(".itf-power").classList.add(settings.active ? "itf-on" : "itf-off");
@@ -698,11 +702,9 @@ Verhalten:
             </tr>`;
         }).join("");
 
-        // Unverändertes HTML nicht ersetzen, damit Klicks und Tooltips nicht unterbrochen werden.
-        if (html !== lastHtml) {
-            tbody.innerHTML = html;
-            lastHtml = html;
-        }
+        console.log("[Incs Tabfinder] Render-Tbody", visible.length, html.slice(0, 80));
+        tbody.innerHTML = html;
+        lastHtml = html;
     }
 
     function tick() {
