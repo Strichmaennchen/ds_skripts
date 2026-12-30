@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.35
+// @version      1.2.36
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -267,9 +267,7 @@ Verhalten:
         fetching = true;
         console.log("[Incs Tabfinder] Angriffsübersicht laden gestartet.");
         if (document.hidden) console.log("[Incs Tabfinder] Seite im Hintergrund geholt.");
-        const url = new URL(location.href);
-        url.searchParams.set("page", "-1");
-        url.searchParams.set("subtype", "attacks");
+        const url = "/game.php?screen=overview_villages&mode=incomings&type=unignored&subtype=all&group=0&page=-1";
         try {
             const response = await fetch(url, { credentials: "include" });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -462,7 +460,7 @@ Verhalten:
                 `[${village.x}|${village.y}](<${location.origin}/game.php?&village=${village.id}&screen=place&target=${attack.targetId}>) -> Abschicken um: ${formatTime(sendAt)} (${unit.name} LZ)`)
         ].join("\n"));
         return [
-            `**Ziel**: ${attack.target.x}|${attack.target.y}\n**Ankunft**: ${formatDateTime(attack.arrival)}`,
+            `**TABSUCHE**\n**Ziel**: ${attack.target.x}|${attack.target.y}\n**Ankunft**: ${formatDateTime(attack.arrival)}`,
             ...blocks
         ].join("\n\n");
     }
