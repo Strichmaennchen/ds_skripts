@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.33
+// @version      1.2.34
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -125,6 +125,18 @@ Verhalten:
     const formatDateTime = timestamp => {
         const date = new Date(timestamp);
         return `${pad(date.getUTCDate())}.${pad(date.getUTCMonth() + 1)}.${date.getUTCFullYear()} ${formatTime(timestamp)}`;
+    };
+    const formatArrivalText = timestamp => {
+        const now = new Date(serverNow());
+        const arrival = new Date(timestamp);
+        const today = now.getUTCFullYear() === arrival.getUTCFullYear() &&
+            now.getUTCMonth() === arrival.getUTCMonth() && now.getUTCDate() === arrival.getUTCDate();
+        const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+        const isTomorrow = tomorrow.getUTCFullYear() === arrival.getUTCFullYear() &&
+            tomorrow.getUTCMonth() === arrival.getUTCMonth() && tomorrow.getUTCDate() === arrival.getUTCDate();
+        if (today) return `heute um ${formatTime(timestamp)}`;
+        if (isTomorrow) return `morgen um ${formatTime(timestamp)}`;
+        return `${pad(arrival.getUTCDate())}.${pad(arrival.getUTCMonth() + 1)}.${arrival.getUTCFullYear()} um ${formatTime(timestamp)}`;
     };
     const escapeHtml = text => String(text).replace(/[&<>"]/g,
         char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[char]));
@@ -694,7 +706,7 @@ Verhalten:
             const { own, others } = findOptions(attack);
             const ownButtons = own.slice(0, settings.maxOwnTabs).map(({ village, unit, sendAt }) =>
                 `<a class="btn itf-self" target="_blank" rel="noopener" ` +
-                `data-send-at="${escapeHtml(formatTime(sendAt))}" ` +
+                `data-arrival="${escapeHtml(formatArrivalText(attack.arrival))}" ` +
                 `href="${escapeHtml(gameUrl(village.id, `screen=place&target=${attack.targetId}`))}" ` +
                 `title="${village.x}|${village.y} – ${unit.name} um ${formatTime(sendAt)}">${unitIcon(unit)}${formatTime(sendAt)}</a>`
             ).join("") || noOption;
@@ -900,7 +912,7 @@ Verhalten:
     tbody.addEventListener("click", event => {
         const selfLink = event.target.closest(".itf-self");
         if (selfLink) {
-            copyText(selfLink.dataset.sendAt);
+            copyText(selfLink.dataset.arrival);
             return;
         }
         const copyButton = event.target.closest(".itf-copy");

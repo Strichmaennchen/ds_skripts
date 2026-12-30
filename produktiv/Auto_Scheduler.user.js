@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Auto: Scheduler
-// @version      1.4.1
+// @version      1.4.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Scheduler.user.js
 // @description  Ermöglicht das Versenden eines Befehls auf eine vorher definierte Ankunftszeit (verboten, bannable)
@@ -77,6 +77,12 @@
                 const date = new Date();
                 date.setHours(+match[1], +match[2], +match[3], +(match[4] || '').padEnd(3, '0'));
                 return +match[1] < 24 && +match[2] < 60 && +match[3] < 60 ? date : null;
+            }
+
+            match = value.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(?:um|at)\s+(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/i);
+            if (match) {
+                const date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]), Number(match[4]), Number(match[5]), Number(match[6]), +(match[7] || '').padEnd(3, '0'));
+                if (Number(match[4]) < 24 && Number(match[5]) < 60 && Number(match[6]) < 60) return date;
             }
 
             match = value.trim().toLowerCase().match(/^(heute|morgen|today|tomorrow)\s+(?:um|at)\s+(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/);
