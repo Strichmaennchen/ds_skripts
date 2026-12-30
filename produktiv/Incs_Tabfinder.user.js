@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.33
+// @version      1.2.35
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
