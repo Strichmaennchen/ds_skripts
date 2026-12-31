@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.46
+// @version      1.2.47
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -765,8 +765,8 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         .itf-body { flex: 1; min-height: 0; overflow: auto; }
         .itf-body table { width: 100%; border-collapse: collapse; }
         .itf-body table { table-layout: fixed; }
-        #itf-panel .itf-body th { position: sticky; top: 0; z-index: 1; height: 30px; background: #c1a264; padding: 3px 4px; text-align: left; white-space: nowrap; overflow: visible; text-overflow: clip; font-family: Verdana, Arial, sans-serif; font-size: 11px; font-weight: bold; line-height: 24px; }
-        #itf-panel .itf-body td { height: 34px; padding: 3px 4px; vertical-align: middle; border-bottom: 1px solid #c1a264; font-family: Verdana, Arial, sans-serif; font-size: 11px; }
+        #itf-panel .itf-body th { position: sticky; top: 0; z-index: 1; height: 30px; background: #c1a264; padding: 3px 4px; text-align: center; vertical-align: middle; white-space: nowrap; overflow: visible; text-overflow: clip; font-family: Verdana, Arial, sans-serif; font-size: 11px; font-weight: bold; line-height: 24px; }
+        #itf-panel .itf-body td { height: 34px; padding: 3px 4px; text-align: center; vertical-align: middle; border-bottom: 1px solid #c1a264; font-family: Verdana, Arial, sans-serif; font-size: 11px; }
         .itf-body th:nth-child(1), .itf-body td:nth-child(1) { width: 42px; min-width: 42px; text-align: center; }
         .itf-body th:nth-child(2), .itf-body td:nth-child(2) { width: 38px; text-align: center; }
         .itf-body th:nth-child(3), .itf-body td:nth-child(3) { width: 62px; white-space: nowrap; }
@@ -777,10 +777,12 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         #itf-panel .itf-body td:nth-child(6) .itf-copy, #itf-panel .itf-body td:nth-child(6) .itf-none {
             display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;
         }
-        .itf-body th:nth-child(7), .itf-body td:nth-child(7) { width: 78px; text-align: center; }
+        .itf-body th:nth-child(7), .itf-body td:nth-child(7) { width: 92px; text-align: center; vertical-align: middle; }
         #itf-panel .itf-body td:nth-child(7) { height: 34px; padding: 3px 4px; text-align: center; vertical-align: middle; }
-        #itf-panel .itf-body td:nth-child(7) .itf-train-icons { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+        #itf-panel .itf-body td:nth-child(7) .itf-train-icons { display: inline-flex; align-items: center; justify-content: center; gap: 6px; vertical-align: middle; }
         #itf-panel .itf-body td:nth-child(7) .itf-train-icons img { width: 14px; height: 14px; }
+        #itf-panel .itf-body td:nth-child(7) .itf-fake-train { display: inline-flex; align-items: center; justify-content: center; gap: 3px; white-space: nowrap; }
+        #itf-panel .itf-body td:nth-child(7) .itf-fake-train-label { font-size: 9px; line-height: 12px; }
         .itf-body th:nth-child(8), .itf-body td:nth-child(8) { width: 40px; text-align: center; }
         .itf-body td:nth-child(8) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
         #itf-panel .itf-body th:nth-child(8) { border-left: 1px solid #9d7a3e; text-align: center !important; vertical-align: middle !important; }
@@ -924,10 +926,14 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
                 : noOption;
             const trainStatus = getTrainStatus(attack);
             const catapultUnit = { id: "catapult", name: "Katapult", speed: 30, label: /catapult|katapult/i };
+            const secondTrainIcon = trainStatus.noble
+                ? `<span title="AGs angehängt">${unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1])}</span>`
+                : trainStatus.fake
+                    ? `<span class="itf-fake-train" title="Fake Train angehängt">${unitIcon(catapultUnit)}<span class="itf-fake-train-label">Fake Train</span></span>`
+                    : '<span title="Keine AGs angehängt" class="itf-none">✖</span>';
             const trainIcon =
                 `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : '<span class="itf-none">✖</span>'}</span>` +
-                `<span title="${trainStatus.noble ? "AGs angehängt" : "Keine AGs angehängt"}">${trainStatus.noble ? unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1]) : '<span class="itf-none">✖</span>'}</span>` +
-                `<span title="${trainStatus.fake ? "Fake Train angehängt" : "Kein Fake Train angehängt"}">${trainStatus.fake ? unitIcon(catapultUnit) : '<span class="itf-none">✖</span>'}</span>`;
+                secondTrainIcon;
             return `<tr>
                 <td>${index + 1}</td>
                 <td><span class="itf-dot" style="background:${LEVELS[level].color}" title="${LEVELS[level].name}"></span></td>
