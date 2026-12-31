@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.40
+// @version      1.2.45
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -12,6 +12,10 @@
 
 /*
 Verhalten:
+- Die Spalte „Train?“ zeigt Getabbt und angehängte AGs anhand eingehender Unterstützung; der Unterstützungscounter wird zusätzlich getrackt.
+- Ganz links zeigt die fortlaufende Spalte „#“ mit Platz für dreistellige Zahlen
+- Der Kopieren-Button in der Stammes-Tab-Spalte wird vertikal und horizontal zentriert die Zuordnungsnummer der Angriffe in der aktuellen Tabellenreihenfolge.
+- Neue Angriffe werden oben in der Tabelle angezeigt; die Reihenfolge folgt dem Zeitpunkt des Erkennens, nicht der Ankunftszeit.
 - Angriffe mit geschätzter Späherlaufzeit werden immer grün kategorisiert.
 - Beim Start und beim Ein-/Ausschalten werden alle attackbezogenen Laufzeitdaten zurückgesetzt; vorhandene Angriffe bilden eine saubere Baseline und erscheinen nicht im Panel.
 - Beim Stopp werden bekannte Angriffe, Baseline-IDs, per-Angriff-Ignorierungen, Einheitszuordnungen und Sync-Zähler gelöscht.
@@ -84,6 +88,8 @@ Verhalten:
     save("ignoredIds", []);
 
     let attacks = new Map();
+    let supports = new Map();
+    let discoverySequence = 0;
     const startupAttackIds = new Set();
     function prepareTribeCache(data) {
         if (!data) return null;
@@ -104,7 +110,7 @@ Verhalten:
     let fetchRequestedAt = 0;
     let blocked = false;
     let errorText = "";
-    let lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
+    let lastSync = { at: Date.now(), counter: readCounter(), supportCounter: readSupportCounter(), arrived: 0 };
 
     // Serverzeit als "Wanduhr" in UTC-Feldern, unabhängig von der Zeitzone des Browsers
     const clockOffset = (() => {
@@ -151,6 +157,11 @@ Verhalten:
 
     function readCounter() {
         const value = Number.parseInt(document.querySelector("#incomings_amount")?.textContent, 10);
+        return Number.isFinite(value) ? value : null;
+    }
+
+    function readSupportCounter() {
+        const value = Number.parseInt(document.querySelector("#supports_amount")?.textContent, 10);
         return Number.isFinite(value) ? value : null;
     }
 
@@ -248,6 +259,54 @@ Verhalten:
         return result;
     }
 
+    function parseSupportTable(table) {
+        if (!table) return new Map();
+        const header = [...table.rows].find(row =>
+            [...row.cells].some(cell => cell.textContent.trim() === "Herkunft"));
+        if (!header) return new Map();
+        const column = name => [...header.cells].findIndex(cell => cell.textContent.trim() === name);
+        const targetColumn = column("Ziel");
+        const originColumn = column("Herkunft");
+        const arrivalColumn = column("Ankunft");
+        if (targetColumn < 0 || originColumn < 0 || arrivalColumn < 0) return new Map();
+
+        const result = new Map();
+        for (const row of table.rows) {
+            if (row.dataset.commandType !== "support") continue;
+            const checkbox = row.querySelector('input[name^="id_"]');
+            if (!checkbox) continue;
+            const id = checkbox.name.slice(3);
+            const targetCell = row.cells[targetColumn];
+            const target = parseCoords(targetCell?.textContent);
+            const arrival = parseArrival(row.cells[arrivalColumn]?.textContent || "");
+            const href = targetCell?.querySelector("a")?.getAttribute("href") || "";
+            const targetId = (href.match(/[?&]id=(\d+)/) || href.match(/[?&]village=(\d+)/))?.[1];
+            const originHref = row.cells[originColumn]?.querySelector("a")?.getAttribute("href") || "";
+            const originVillageId = (originHref.match(/[?&](?:id|village)=(\d+)/) || [])[1] || "";
+            const label = row.querySelector(".quickedit-label")?.textContent || "";
+            const html = row.innerHTML || "";
+            const noble = /\b(ag|adelsg|snob)\b|unit_(?:snob|noble)|snob\.png/i.test(`${label} ${html}`);
+            if (!target || !targetId || !arrival || arrival < serverNow()) continue;
+            result.set(id, { id, targetId, arrival, originVillageId, noble });
+        }
+        return result;
+    }
+
+    function getTrainStatus(attack) {
+        const matching = [...supports.values()].filter(support =>
+            support.targetId === String(attack.targetId) && support.arrival === attack.arrival);
+        const noble = matching.some(support => support.noble);
+        const tabbed = matching.some(support => {
+            if (support.noble) return false;
+            const village = tribe?.villageById?.[support.originVillageId];
+            if (!village) return false;
+            if (String(village.player) === String(game_data.player.id)) return true;
+            return tribe?.allyId === settings.allyId &&
+                tribe?.allyByPlayer?.[village.player] === settings.allyId;
+        });
+        return { tabbed, noble };
+    }
+
     function isIgnoredAttack(attack) {
         if (settings.ignoredIds.includes(String(attack.id))) return true;
         if (!tribe) return false;
@@ -275,6 +334,7 @@ Verhalten:
             attack.calculatedAt = previous?.calculatedAt || now;
             attack.calculatedUntil = previous?.calculatedUntil || now + settings.sendWindow * 60 * 1000;
             attack.travelCache = previous?.travelCache || new Map();
+            attack.discoveryOrder = previous?.discoveryOrder || ++discoverySequence;
             next.set(id, attack);
         }
         attacks = next;
@@ -284,11 +344,13 @@ Verhalten:
 
     function resetAttackInfo() {
         attacks = new Map();
+        supports = new Map();
         startupAttackIds.clear();
+        discoverySequence = 0;
         settings.ignoredIds = [];
         save("ignoredIds", []);
         save("units", {});
-        lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
+        lastSync = { at: Date.now(), counter: readCounter(), supportCounter: readSupportCounter(), arrived: 0 };
         lastHtml = "";
         fetchRequestedAt = 0;
         clearTimeout(fetchTimer);
@@ -329,12 +391,13 @@ Verhalten:
             }
             const snapshot = parseTable(table);
             if (!snapshot) throw new Error("Angriffstabelle nicht lesbar.");
+            supports = parseSupportTable(table);
             applySnapshot(snapshot, isStartupBaseline);
             errorText = "";
         } catch (error) {
             errorText = `Angriffe: ${error.message}`;
         }
-        lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
+        lastSync = { at: Date.now(), counter: readCounter(), supportCounter: readSupportCounter(), arrived: 0 };
         if (settings.refresh > 0) nextAutoFetchAt = getNextAutoFetchAt();
         fetching = false;
         console.log("[Incs Tabfinder] Angriffsübersicht laden beendet.");
@@ -374,7 +437,14 @@ Verhalten:
             }
         }
         const counter = readCounter();
+        const supportCounter = readSupportCounter();
         if (counter === null || lastSync.counter === null) return false;
+
+        if (supportCounter !== null && lastSync.supportCounter !== null &&
+            supportCounter !== lastSync.supportCounter) {
+            if (!fetchTimer) queueAttackFetch("Unterstützungscounter geändert");
+            return true;
+        }
 
         const expectedCounter = lastSync.counter - lastSync.arrived;
         if (counter !== lastSync.counter) {
@@ -528,6 +598,7 @@ Verhalten:
     const trashIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="18" height="18" aria-hidden="true"><path d="M212.333714 336.603429h26.587429l55.917714 514.633142a29.513143 29.513143 0 0 0 29.147429 26.477715h376.100571a29.513143 29.513143 0 0 0 29.147429-26.477715l55.954285-514.633142h26.550858A29.586286 29.586286 0 0 0 841.142857 306.834286c0-16.420571-13.165714-29.732571-29.403428-29.732572h-146.980572V176.054857c0-16.457143-13.165714-29.769143-29.403428-29.769143h-246.710858a29.586286 29.586286 0 0 0-29.403428 29.769143v101.12H212.260571A29.586286 29.586286 0 0 0 182.857143 306.944a29.696 29.696 0 0 0 29.476571 29.659429z m205.641143-130.816h187.977143V277.211429h-187.977143V205.787429z m-29.330286 130.816h337.444572l-52.297143 481.609142H350.354286L298.057143 336.603429h90.587428z m5.961143 400.676571l-23.515428-303.213714a29.622857 29.622857 0 0 1 26.989714-31.963429c16.237714-1.316571 30.317714 10.971429 31.597714 27.282286l23.515429 303.213714a29.622857 29.622857 0 0 1-26.989714 31.963429c-0.804571 0.073143-1.536 0.073143-2.340572 0.073143a29.366857 29.366857 0 0 1-29.257143-27.355429z m93.878857-2.304v-303.213714c0-16.457143 13.165714-29.769143 29.403429-29.769143 16.237714 0 29.403429 13.348571 29.403429 29.769143v303.213714c0 16.457143-13.165714 29.769143-29.403429 29.769143a29.586286 29.586286 0 0 1-29.403429-29.769143z m94.134858-2.304l23.515428-303.286857a29.513143 29.513143 0 0 1 31.561143-27.282286 29.622857 29.622857 0 0 1 26.989714 31.963429l-23.515428 303.177143a29.476571 29.476571 0 0 1-29.257143 27.428571c-0.768 0-1.499429 0-2.304-0.109714a29.513143 29.513143 0 0 1-26.989714-31.890286z" fill="#af281d"/></svg>';
     const addIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-102.4 -102.4 1228.8 1228.8" width="24" height="24" aria-hidden="true"><path d="M144.3 512c0 203.07 164.62 367.7 367.7 367.7S879.7 715.08 879.7 512 715.08 144.3 512 144.3 144.3 308.92 144.3 512z" fill="#00a800"/><path d="M313 472h398v80H313z" fill="#ffffff"/><path d="M472 313h80v398h-80z" fill="#ffffff"/></svg>';
     const noOption = '<span class="itf-none" title="Keine Möglichkeit">✖</span>';
+    const tabbedIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 1024 1024" aria-label="Getabbt"><path d="M426.86 758.68L192.07 523.89l56.57-56.57 178.22 178.23L791.01 281.4l56.57 56.57-420.72 420.71z" fill="#2e9e2e"/></svg>';
 
     function gameUrl(villageId, query) {
         const sitter = new URLSearchParams(location.search).get("t");
@@ -537,7 +608,7 @@ Verhalten:
     const style = document.createElement("style");
     style.textContent = `
         #itf-panel, #itf-panel * { box-sizing: border-box; }
-        #itf-panel { position: fixed; left: 0; top: 22%; width: 560px; height: 62vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
+        #itf-panel { position: fixed; left: 0; top: 22%; width: 628px; height: 62vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
             display: flex; flex-direction: column; background: #f4e4bc; border: 2px solid #7d510f; border-left: 0;
             border-radius: 0 6px 6px 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-family: Verdana, Arial, sans-serif; font-size: 11px; line-height: normal; text-align: left; }
         #itf-panel.itf-collapsed { width: auto; height: auto; }
@@ -608,15 +679,24 @@ Verhalten:
         .itf-body table { table-layout: fixed; }
         #itf-panel .itf-body th { position: sticky; top: 0; z-index: 1; height: 30px; background: #c1a264; padding: 3px 4px; text-align: left; white-space: nowrap; overflow: visible; text-overflow: clip; font-family: Verdana, Arial, sans-serif; font-size: 11px; font-weight: bold; line-height: 24px; }
         #itf-panel .itf-body td { height: 34px; padding: 3px 4px; vertical-align: middle; border-bottom: 1px solid #c1a264; font-family: Verdana, Arial, sans-serif; font-size: 11px; }
-        .itf-body th:nth-child(1), .itf-body td:nth-child(1) { width: 38px; text-align: center; }
-        .itf-body th:nth-child(2), .itf-body td:nth-child(2) { width: 62px; white-space: nowrap; }
-        .itf-body th:nth-child(3), .itf-body td:nth-child(3) { width: 56px; text-align: center; }
-        .itf-body th:nth-child(5), .itf-body td:nth-child(5) { width: 110px; white-space: nowrap; }
-        .itf-body th:nth-child(6), .itf-body td:nth-child(6) { width: 40px; text-align: center; }
-        .itf-body td:nth-child(6) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
-        #itf-panel .itf-body th:nth-child(6) { border-left: 1px solid #9d7a3e; text-align: center !important; vertical-align: middle !important; }
-        #itf-panel .itf-body td:nth-child(6) { display: table-cell; text-align: center !important; vertical-align: middle !important; }
-        #itf-panel .itf-body td:nth-child(6) .itf-delete { display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; }
+        .itf-body th:nth-child(1), .itf-body td:nth-child(1) { width: 42px; min-width: 42px; text-align: center; }
+        .itf-body th:nth-child(2), .itf-body td:nth-child(2) { width: 38px; text-align: center; }
+        .itf-body th:nth-child(3), .itf-body td:nth-child(3) { width: 62px; white-space: nowrap; }
+        .itf-body th:nth-child(4), .itf-body td:nth-child(4) { width: 56px; text-align: center; }
+        .itf-body th:nth-child(6), .itf-body td:nth-child(6) { width: 110px; white-space: nowrap; }
+        #itf-panel .itf-body th:nth-child(6) { text-align: center; }
+        #itf-panel .itf-body td:nth-child(6) { height: 34px; padding: 3px 4px; text-align: center; vertical-align: middle; }
+        #itf-panel .itf-body td:nth-child(6) .itf-copy, #itf-panel .itf-body td:nth-child(6) .itf-none {
+            display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;
+        }
+        .itf-body th:nth-child(7), .itf-body td:nth-child(7) { width: 56px; text-align: center; }
+        #itf-panel .itf-body td:nth-child(7) { height: 34px; padding: 3px 4px; text-align: center; vertical-align: middle; }
+        #itf-panel .itf-body td:nth-child(7) .itf-train-icons { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+        .itf-body th:nth-child(8), .itf-body td:nth-child(8) { width: 40px; text-align: center; }
+        .itf-body td:nth-child(8) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
+        #itf-panel .itf-body th:nth-child(8) { border-left: 1px solid #9d7a3e; text-align: center !important; vertical-align: middle !important; }
+        #itf-panel .itf-body td:nth-child(8) { display: table-cell; text-align: center !important; vertical-align: middle !important; }
+        #itf-panel .itf-body td:nth-child(8) .itf-delete { display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; }
         .itf-body tbody tr:nth-child(odd) { background: #fff5da; }
         .itf-body tbody tr:nth-child(even) { background: #e3cd94; }
         .itf-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
@@ -628,7 +708,7 @@ Verhalten:
         .itf-none { color: #d32f2f; font-weight: bold; font-size: 14px; }
         #itf-panel .btn, #itf-panel button { height: 24px; margin: 0; padding: 1px 5px; border: 1px solid #9a7437; border-radius: 3px; background: linear-gradient(#fff9e8, #ead6a2) !important; color: #2c1d0b !important; box-shadow: none !important; text-shadow: none !important; font-family: Verdana, Arial, sans-serif !important; font-size: 10px !important; font-weight: normal !important; line-height: 16px; }
         #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { width: 24px; min-height: 24px; justify-content: center; padding: 0; border: 0; background: transparent !important; }
-        .itf-body th:nth-child(6) { font-family: sans-serif; font-size: 16px; font-weight: normal; text-transform: none; }
+        .itf-body th:nth-child(8) { font-family: sans-serif; font-size: 16px; font-weight: normal; text-transform: none; }
     `;
     document.head.appendChild(style);
 
@@ -683,7 +763,7 @@ Verhalten:
             <div class="itf-status-right"><span class="itf-fetch-countdown"></span></div>
         </div>
         <div class="itf-body"><table>
-            <thead><tr><th>Krit.</th><th>Ziel</th><th>Laufzeit</th><th>Eigene Tabs</th><th>Stammes Tabs</th><th>X</th></tr></thead>
+            <thead><tr><th>#</th><th>Krit.</th><th>Ziel</th><th>Laufzeit</th><th>Eigene Tabs</th><th>Stammes Tabs</th><th>Train?</th><th>X</th></tr></thead>
             <tbody></tbody>
         </table></div>
     `;
@@ -715,7 +795,7 @@ Verhalten:
         const visible = [...attacks.values()]
             .map(attack => ({ attack, level: getLevel(attack, seconds) }))
             .filter(entry => entry.level >= settings.level)
-            .sort((a, b) => a.attack.arrival - b.attack.arrival);
+            .sort((a, b) => b.attack.discoveryOrder - a.attack.discoveryOrder);
 
         find(".itf-count").textContent = `(${visible.length} ${visible.length === 1 ? "Tab in der Liste" : "Tabs in der Liste"})`;
         const tribeInfo = tribe && tribe.allyId === settings.allyId
@@ -741,7 +821,7 @@ Verhalten:
         find(".itf-fetch-countdown").title = "Letzter / Nächster";
         if (settings.collapsed) return;
 
-        const html = visible.map(({ attack, level }) => {
+        const html = visible.map(({ attack, level }, index) => {
             const { own, others } = findOptions(attack);
             const ownButtons = own.slice(0, settings.maxOwnTabs).map(({ village, unit, sendAt }) =>
                 `<a class="btn itf-self" target="_blank" rel="noopener" ` +
@@ -753,13 +833,19 @@ Verhalten:
             const tribeButton = others.length
                 ? `<button type="button" class="btn itf-copy" data-id="${escapeHtml(attack.id)}" title="${players} Spieler, ${others.length} Möglichkeiten">Kopieren (${others.length})</button>`
                 : noOption;
+            const trainStatus = getTrainStatus(attack);
+            const trainIcon =
+                `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : '<span class="itf-none">✖</span>'}</span>` +
+                `<span title="${trainStatus.noble ? "AGs angehängt" : "Keine AGs angehängt"}">${trainStatus.noble ? unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1]) : '<span class="itf-none">✖</span>'}</span>`;
             return `<tr>
+                <td>${index + 1}</td>
                 <td><span class="itf-dot" style="background:${LEVELS[level].color}" title="${LEVELS[level].name}"></span></td>
                 <td><a href="${escapeHtml(gameUrl(game_data.village.id, `screen=info_village&id=${attack.targetId}`))}" ` +
-                `title="Ankunft ${formatDateTime(attack.arrival)}">${attack.target.x}|${attack.target.y}</a></td>
+                `target="_blank" rel="noopener" title="Ankunft ${formatDateTime(attack.arrival)}">${attack.target.x}|${attack.target.y}</a></td>
                 <td>${unitIcon(UNITS[attack.unit])}</td>
                 <td><div class="itf-options">${ownButtons}</div></td>
                 <td>${tribeButton}</td>
+                <td><div class="itf-train-icons">${trainIcon}</div></td>
                 <td><button type="button" class="btn itf-delete" data-id="${escapeHtml(attack.id)}" title="Angriff ignorieren" aria-label="Angriff ignorieren">${trashIcon}</button></td>
             </tr>`;
         }).join("");
@@ -956,11 +1042,6 @@ Verhalten:
     renderIgnoreList();
 
     tbody.addEventListener("click", event => {
-        const selfLink = event.target.closest(".itf-self");
-        if (selfLink) {
-            copyText(selfLink.dataset.arrival);
-            return;
-        }
         const copyButton = event.target.closest(".itf-copy");
         const attack = copyButton && attacks.get(copyButton.dataset.id);
         if (attack) {
@@ -985,7 +1066,9 @@ Verhalten:
     }
 
     resetAttackInfo();
-    const startupSnapshot = parseTable(document.querySelector("#incomings_table")) || new Map();
+    const startupTable = document.querySelector("#incomings_table");
+    const startupSnapshot = parseTable(startupTable) || new Map();
+    supports = parseSupportTable(startupTable);
     for (const id of startupSnapshot.keys()) startupAttackIds.add(String(id));
     attacks = new Map();
     tick();
@@ -996,6 +1079,13 @@ Verhalten:
     if (counter) {
         new MutationObserver(() => queueAttackFetch("Angriffszähler-Mutation")).observe(
             counter,
+            { childList: true, characterData: true, subtree: true }
+        );
+    }
+    const supportCounter = document.querySelector("#supports_amount");
+    if (supportCounter) {
+        new MutationObserver(() => queueAttackFetch("Unterstützungscounter-Mutation")).observe(
+            supportCounter,
             { childList: true, characterData: true, subtree: true }
         );
     }
