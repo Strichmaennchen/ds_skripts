@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.36
+// @version      1.2.40
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -12,6 +12,10 @@
 
 /*
 Verhalten:
+- Angriffe mit geschätzter Späherlaufzeit werden immer grün kategorisiert.
+- Beim Start und beim Ein-/Ausschalten werden alle attackbezogenen Laufzeitdaten zurückgesetzt; vorhandene Angriffe bilden eine saubere Baseline und erscheinen nicht im Panel.
+- Beim Stopp werden bekannte Angriffe, Baseline-IDs, per-Angriff-Ignorierungen, Einheitszuordnungen und Sync-Zähler gelöscht.
+- Beim Start werden vorhandene Angriffe als einmalige Referenz geladen und nicht ins Panel übernommen; danach erscheinen nur danach neu hinzugekommene Angriffe.
 - Es werden nur Zeilen mit data-command-type="attack" eingelesen; Unterstützungen und andere Kommandoarten werden ignoriert.
 - Eigene Optionen sind auf „Eigene Tabs“ begrenzt und nach Abschickzeit sortiert; Stammesoptionen werden ohne eigene Tabbegrenzung berechnet.
 - Beide Optionen werden gegen die aktuelle Serverzeit geprüft und fallen ab, sobald ihre Abschickzeit erreicht oder überschritten ist.
@@ -27,6 +31,7 @@ Verhalten:
 
     // Minuten pro Feld, aufsteigend sortiert
     const UNITS = [
+        { id: "spy", name: "Späher", speed: 9, tab: false, label: /sp(?:ä|ae)h(?:er)?|\bspy\b|\bscout\b/i },
         { id: "light", name: "LKAV", speed: 10, label: /\blkav|\blk\b|leichte kav/i },
         { id: "heavy", name: "SKAV", speed: 11, label: /\bskav|\bsk\b|schwere kav/i },
         { id: "axe", name: "Axt", speed: 18, label: /\baxt|speer/i },
@@ -57,7 +62,7 @@ Verhalten:
     const settings = {
         allyId: String(game_data.player.ally || ""),
         level: 0,
-        units: UNITS.map(unit => unit.id),
+        units: UNITS.filter(unit => unit.tab !== false).map(unit => unit.id),
         refresh: 0,
         active: true,
         sendWindow: 5,
@@ -75,9 +80,11 @@ Verhalten:
     settings.ignored = Array.isArray(settings.ignored) ? settings.ignored : [];
     settings.maxOwnTabs = Number.isInteger(Number(settings.maxOwnTabs)) && Number(settings.maxOwnTabs) >= 1
         ? Number(settings.maxOwnTabs) : 6;
-    settings.ignoredIds = Array.isArray(settings.ignoredIds) ? settings.ignoredIds : [];
+    settings.ignoredIds = [];
+    save("ignoredIds", []);
 
     let attacks = new Map();
+    const startupAttackIds = new Set();
     function prepareTribeCache(data) {
         if (!data) return null;
         data.ownVillages = (data.villages || []).filter(village => village.player === data.playerId);
@@ -176,13 +183,21 @@ Verhalten:
     const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const travelTime = (from, to, unit) => Math.round(distance(from, to) * unit.speed * 60) * 1000;
 
+    function isScoutAttack(row, label) {
+        const rowHtml = row?.innerHTML || "";
+        return /(?:\bsp(?:ä|ae)h(?:er)?\b|\bspy\b|\bscout\b)/i.test(label) ||
+            /(?:unit_(?:spy|spae?her)|spy\.png|spae?her\.png|alt=["'][^"']*(?:späher|spaeher|spy|scout))/i.test(rowHtml);
+    }
+
     function detectUnit(origin, target, arrival, label, known) {
         const remaining = arrival - serverNow();
+        const labelUnit = UNITS.findIndex(unit => unit.label.test(label));
+        if (labelUnit >= 0 && UNITS[labelUnit].id === "spy") return labelUnit;
+
         let index = UNITS.findIndex(unit => travelTime(origin, target, unit) + 1000 >= remaining);
         if (index < 0) index = UNITS.length - 1;
         // Spätere Schätzungen können nur zu schnell ausfallen, daher zählt die langsamste.
-        const labelIndex = UNITS.findIndex(unit => unit.label.test(label));
-        return Math.max(index, labelIndex, known ?? 0);
+        return labelUnit >= 0 ? Math.max(index, labelUnit) : Math.max(index, known ?? 0);
     }
 
     function parseTable(table) {
@@ -226,7 +241,8 @@ Verhalten:
             const originHref = row.cells[originColumn]?.querySelector("a")?.getAttribute("href") || "";
             const originVillageId = (originHref.match(/[?&](?:id|village)=(\d+)/) || [])[1] || "";
             const unit = detectUnit(origin, target, arrival, label, knownUnits[id]);
-            result.set(id, { id, target, targetId, originVillageId, arrival, unit });
+            const scout = UNITS[unit]?.id === "spy" || isScoutAttack(row, label);
+            result.set(id, { id, target, targetId, originVillageId, arrival, unit, scout });
         }
         console.log(`[Incs Tabfinder] Angriffsübersicht auslesen beendet: ${result.size} Angriff(e).`);
         return result;
@@ -241,10 +257,19 @@ Verhalten:
         return settings.ignored.some(entry => entry.key === originPlayerId || entry.key === originAllyId);
     }
 
-    function applySnapshot(snapshot) {
+    function applySnapshot(snapshot, isStartupBaseline = false) {
         const now = serverNow();
+        if (isStartupBaseline) {
+            for (const id of snapshot.keys()) startupAttackIds.add(String(id));
+            attacks = new Map();
+            lastHtml = "";
+            save("units", {});
+            return;
+        }
+
         const next = new Map();
         for (const [id, attack] of snapshot) {
+            if (startupAttackIds.has(String(id))) continue;
             if (isIgnoredAttack(attack)) continue;
             const previous = attacks.get(id);
             attack.calculatedAt = previous?.calculatedAt || now;
@@ -257,7 +282,22 @@ Verhalten:
         save("units", Object.fromEntries([...attacks].map(([attackId, attack]) => [attackId, attack.unit])));
     }
 
-    async function fetchAttacks() {
+    function resetAttackInfo() {
+        attacks = new Map();
+        startupAttackIds.clear();
+        settings.ignoredIds = [];
+        save("ignoredIds", []);
+        save("units", {});
+        lastSync = { at: Date.now(), counter: readCounter(), arrived: 0 };
+        lastHtml = "";
+        fetchRequestedAt = 0;
+        clearTimeout(fetchTimer);
+        fetchTimer = null;
+        blocked = false;
+        errorText = "";
+    }
+
+    async function fetchAttacks(isStartupBaseline = false) {
         if (!settings.active) return;
         if (fetching || blocked) {
             queueAttackFetch("Abruf läuft noch");
@@ -289,7 +329,7 @@ Verhalten:
             }
             const snapshot = parseTable(table);
             if (!snapshot) throw new Error("Angriffstabelle nicht lesbar.");
-            applySnapshot(snapshot);
+            applySnapshot(snapshot, isStartupBaseline);
             errorText = "";
         } catch (error) {
             errorText = `Angriffe: ${error.message}`;
@@ -406,6 +446,7 @@ Verhalten:
     }
 
     function getLevel(attack, seconds) {
+        if (attack.scout) return 0;
         const second = Math.floor(attack.arrival / 1000);
         if (UNITS[attack.unit].id === "snob" || seconds.get(`${attack.targetId}_${second}`) > 1) return 2;
         return seconds.has(`${attack.targetId}_${second - 1}`) ? 1 : 0;
@@ -624,7 +665,7 @@ Verhalten:
             <div class="itf-controls-row submenu-row">
                 <details class="itf-units"><summary>Laufzeiten für Tab beachten</summary><div>
                     <table><tbody>
-                    ${UNITS.map(unit => `<tr><td><input type="checkbox" value="${unit.id}" title="${unit.name}"></td><td>${unitIcon(unit)}</td><td title="${unit.name}">${unit.name}</td></tr>`).join("")}
+                    ${UNITS.filter(unit => unit.tab !== false).map(unit => `<tr><td><input type="checkbox" value="${unit.id}" title="${unit.name}"></td><td>${unitIcon(unit)}</td><td title="${unit.name}">${unit.name}</td></tr>`).join("")}
                     </tbody></table>
                 </div></details>
                 <details class="itf-ignore"><summary>Angriffe von Stamm / Spieler ignorieren</summary><div>
@@ -789,8 +830,14 @@ Verhalten:
         event.stopPropagation();
         settings.active = !settings.active;
         if (!settings.active) {
-            clearTimeout(fetchTimer);
-            fetchTimer = null;
+            resetAttackInfo();
+            nextAutoFetchAt = null;
+        } else {
+            resetAttackInfo();
+            const startupSnapshot = parseTable(document.querySelector("#incomings_table")) || new Map();
+            for (const id of startupSnapshot.keys()) startupAttackIds.add(String(id));
+            nextAutoFetchAt = settings.refresh > 0 ? getNextAutoFetchAt() : null;
+            fetchAttacks(true);
         }
         saveSettings();
     });
@@ -937,8 +984,12 @@ Verhalten:
         panel.style.top = `${Number(settings.position.top)}px`;
     }
 
-    applySnapshot(parseTable(document.querySelector("#incomings_table")) || new Map());
+    resetAttackInfo();
+    const startupSnapshot = parseTable(document.querySelector("#incomings_table")) || new Map();
+    for (const id of startupSnapshot.keys()) startupAttackIds.add(String(id));
+    attacks = new Map();
     tick();
+    fetchAttacks(true);
     setInterval(tick, 5000);
 
     const counter = document.querySelector("#incomings_amount");
