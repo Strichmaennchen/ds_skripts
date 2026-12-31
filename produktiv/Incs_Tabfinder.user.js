@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.47
+// @version      1.2.48
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -727,9 +727,9 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         .itf-controls-row.first-info > * + *, .itf-controls-row.fetch-row > * + * { border-left: 1px solid #9d7a3e; }
         .itf-controls-row.fetch-row > :last-child { border-right: 0; }
         .itf-controls-row input[type="text"] { width: 42px; }
-        #itf-panel .itf-controls-row input[type="number"] { width: 38px !important; min-width: 38px; max-width: 38px; }
+        #itf-panel .itf-controls-row input[type="number"] { width: 48px !important; min-width: 48px; max-width: 48px; }
         #itf-panel .itf-send-window { margin-right: 1px; }
-        .itf-controls-row select { max-width: 48px; }
+        .itf-controls-row select { width: 50px; max-width: 50px; }
         .itf-controls-row:first-child > :first-child { padding-left: 0; }
         .itf-controls-row:first-child > :last-child { border-right: 0; padding-right: 0; }
         .itf-controls-row.submenu-row { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; border-top: 1px solid #9d7a3e; padding-top: 4px; }
