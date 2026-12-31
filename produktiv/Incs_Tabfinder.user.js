@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.48
+// @version      1.2.49
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -385,20 +385,16 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         const next = new Map();
         const grouped = new Map();
         for (const [id, attack] of snapshot) {
-            if (startupAttackIds.has(String(id))) {
-                const previous = attacks.get(id);
-                if (previous) next.set(id, previous);
-                continue;
-            }
             if (isIgnoredAttack(attack)) continue;
 
             const key = `${attack.targetId}_${attack.arrival}_${attack.originVillageId}`;
-            const previous = attacks.get(id) || [...grouped.values()].find(candidate =>
-                `${candidate.targetId}_${candidate.arrival}_${candidate.originVillageId}` === key);
+            const previous = attacks.get(id);
             const existing = grouped.get(key);
             if (existing) {
-                existing.rawCount = (existing.rawCount || 1) + 1;
-                existing.summaryIds.push(String(id));
+                if (!existing.summaryIds.includes(String(id))) {
+                    existing.rawCount = (existing.rawCount || 1) + 1;
+                    existing.summaryIds.push(String(id));
+                }
                 if (UNITS[attack.unit]?.id === "snob") {
                     existing.unit = attack.unit;
                     existing.scout = false;
@@ -409,8 +405,8 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
                 continue;
             }
 
-            attack.rawCount = 1;
-            attack.summaryIds = [String(id)];
+            attack.rawCount = previous?.rawCount || 1;
+            attack.summaryIds = previous?.summaryIds || [String(id)];
             attack.calculatedAt = previous?.calculatedAt || now;
             attack.calculatedUntil = previous?.calculatedUntil || now + settings.sendWindow * 60 * 1000;
             attack.travelCache = previous?.travelCache || new Map();
