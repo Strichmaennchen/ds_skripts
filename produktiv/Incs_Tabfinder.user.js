@@ -94,6 +94,54 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
     let supports = new Map();
     let discoverySequence = 0;
     const startupAttackIds = new Set();
+
+    function savePanelState() {
+        if (!settings.active) return;
+        save("panelState", {
+            attacks: [...attacks.values()].map(attack => ({
+                ...attack,
+                travelCache: undefined
+            })),
+            supports: [...supports.values()].map(support => ({ ...support }))
+        });
+    }
+
+    function loadPanelState() {
+        const state = load("panelState", null);
+        if (!state) return;
+        attacks = new Map((Array.isArray(state.attacks) ? state.attacks : []).map(attack => {
+            const restored = { ...attack, travelCache: new Map() };
+            return [String(restored.id), restored];
+        }));
+        supports = new Map((Array.isArray(state.supports) ? state.supports : []).map(support =>
+            [String(support.id), { ...support }]));
+        discoverySequence = [...attacks.values()].reduce((maximum, attack) =>
+            Math.max(maximum, Number(attack.discoveryOrder) || 0), 0);
+    }
+
+    function reconcilePanelBaseline(snapshot) {
+        const now = serverNow();
+        const nextAttacks = new Map();
+        for (const [id, attack] of attacks) {
+            const current = snapshot.get(id);
+            if (!current || current.arrival < now) continue;
+            const restored = {
+                ...attack,
+                ...current,
+                rawCount: attack.rawCount || 1,
+                summaryIds: attack.summaryIds || [String(id)],
+                calculatedAt: attack.calculatedAt || now,
+                calculatedUntil: attack.calculatedUntil || now + settings.sendWindow * 60 * 1000,
+                travelCache: attack.travelCache || new Map(),
+                discoveryOrder: attack.discoveryOrder || ++discoverySequence
+            };
+            nextAttacks.set(String(id), restored);
+        }
+        attacks = nextAttacks;
+        lastHtml = "";
+        savePanelState();
+    }
+
     function prepareTribeCache(data) {
         if (!data) return null;
         data.ownVillages = (data.villages || []).filter(village => village.player === data.playerId);
@@ -328,16 +376,20 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         const now = serverNow();
         if (isStartupBaseline) {
             for (const id of snapshot.keys()) startupAttackIds.add(String(id));
-            attacks = new Map();
+            reconcilePanelBaseline(snapshot);
             lastHtml = "";
-            save("units", {});
+            savePanelState();
             return;
         }
 
         const next = new Map();
         const grouped = new Map();
         for (const [id, attack] of snapshot) {
-            if (startupAttackIds.has(String(id))) continue;
+            if (startupAttackIds.has(String(id))) {
+                const previous = attacks.get(id);
+                if (previous) next.set(id, previous);
+                continue;
+            }
             if (isIgnoredAttack(attack)) continue;
 
             const key = `${attack.targetId}_${attack.arrival}_${attack.originVillageId}`;
@@ -369,6 +421,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         attacks = next;
         lastHtml = "";
         save("units", Object.fromEntries([...attacks].map(([attackId, attack]) => [attackId, attack.unit])));
+        savePanelState();
     }
 
     function resetAttackInfo() {
@@ -379,6 +432,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         settings.ignoredIds = [];
         save("ignoredIds", []);
         save("units", {});
+        save("panelState", { attacks: [], supports: [] });
         lastSync = { at: Date.now(), counter: readCounter(), supportCounter: readSupportCounter(), arrived: 0 };
         lastHtml = "";
         fetchRequestedAt = 0;
@@ -414,6 +468,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
                 if (liveCounter === 0) {
                     attacks = new Map();
                     lastHtml = "";
+                    savePanelState();
                     render();
                 }
                 throw new Error("Angriffstabelle nicht gefunden.");
@@ -911,12 +966,14 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         }
         updateTribe();
         needsFetch();
+        savePanelState();
         render();
         console.log("[Incs Tabfinder] Berechnung beendet.");
     }
 
     function saveSettings() {
         save("settings", settings);
+        savePanelState();
         render();
     }
 
@@ -1101,12 +1158,16 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         panel.style.top = `${Number(settings.position.top)}px`;
     }
 
-    resetAttackInfo();
+    if (settings.active) {
+        loadPanelState();
+    } else {
+        resetAttackInfo();
+    }
     const startupTable = document.querySelector("#incomings_table");
     const startupSnapshot = parseTable(startupTable) || new Map();
     supports = parseSupportTable(startupTable);
+    reconcilePanelBaseline(startupSnapshot);
     for (const id of startupSnapshot.keys()) startupAttackIds.add(String(id));
-    attacks = new Map();
     tick();
     fetchAttacks(true);
     setInterval(tick, 5000);
