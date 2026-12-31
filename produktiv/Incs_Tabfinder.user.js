@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.45
+// @version      1.2.46
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -11,23 +11,26 @@
 // ==/UserScript==
 
 /*
-Verhalten:
-- Die Spalte „Train?“ zeigt Getabbt und angehängte AGs anhand eingehender Unterstützung; der Unterstützungscounter wird zusätzlich getrackt.
-- Ganz links zeigt die fortlaufende Spalte „#“ mit Platz für dreistellige Zahlen
-- Der Kopieren-Button in der Stammes-Tab-Spalte wird vertikal und horizontal zentriert die Zuordnungsnummer der Angriffe in der aktuellen Tabellenreihenfolge.
-- Neue Angriffe werden oben in der Tabelle angezeigt; die Reihenfolge folgt dem Zeitpunkt des Erkennens, nicht der Ankunftszeit.
-- Angriffe mit geschätzter Späherlaufzeit werden immer grün kategorisiert.
-- Beim Start und beim Ein-/Ausschalten werden alle attackbezogenen Laufzeitdaten zurückgesetzt; vorhandene Angriffe bilden eine saubere Baseline und erscheinen nicht im Panel.
-- Beim Stopp werden bekannte Angriffe, Baseline-IDs, per-Angriff-Ignorierungen, Einheitszuordnungen und Sync-Zähler gelöscht.
-- Beim Start werden vorhandene Angriffe als einmalige Referenz geladen und nicht ins Panel übernommen; danach erscheinen nur danach neu hinzugekommene Angriffe.
-- Es werden nur Zeilen mit data-command-type="attack" eingelesen; Unterstützungen und andere Kommandoarten werden ignoriert.
-- Eigene Optionen sind auf „Eigene Tabs“ begrenzt und nach Abschickzeit sortiert; Stammesoptionen werden ohne eigene Tabbegrenzung berechnet.
-- Beide Optionen werden gegen die aktuelle Serverzeit geprüft und fallen ab, sobald ihre Abschickzeit erreicht oder überschritten ist.
-- Ein Angriff wird nach seinem festen Berechnungsfenster („Zeit bis Tab“) oder nach seiner Ankunft aus der lokalen Tabelle entfernt.
-- Stammes-, Spieler- und Dörferdaten werden lokal gecacht und alle Stunde aktualisiert; aktive Laufzeiten werden pro Angriff gecacht.
-- Die Übersicht wird beim Start sowie bei eingehendem Counterwechsel nach 1 Sekunde Verzögerung im Hintergrund geladen.
-- Ein Seiten-Refresh liest die aktuellen Angriffe erneut ein; Ignorierlisten, Einstellungen und bekannte Einheitszuordnungen bleiben gespeichert.
-- Untermenüs schließen bei Klick außerhalb und gegenseitig; alle Eingabe- und Tabellenfelder verwenden feste Spaltenbreiten.
+Befehlsübersicht wird zum Start einmalig als Baseline geladen.
+Ab dann werden neue Befehle beachtet.
+
+Befehlsübersicht, neue Angriffe grundsätzlich:
+Angriff auf gleiches Ziel, Ankunft 1 Sekunde dahinter -> Krit. Gelb
+Angriff auf gleiches Ziel, gleiche Ankunftszeit -> Krit. Rot
+Restliche Angriffe -> Krit. Grün
+
+Besonderheit Einheiten:
+Spy Laufzeit -> Krit. Grün
+AG Laufzeit -> Krit. Rot
+
+Für Angriffe im Panel bezüglich Spalte Train?:
+Grundsätzlich -> Nicht Getabbt / Keine AGs angehängt
+Eigene Unterstützung oder Unterstützung aus Stamm auf gleiches Ziel, gleiche Ankunftszeit, noch keine AGs angehängt -> Getabbt
+Angriff auf gleiches Ziel, gleiche Ankunftszeit, AG Laufzeit -> AGs angehängt (Es wird kein extra Eintrag im Panel generiert)
+Mind. 4 Angriffe auf gleiches Ziel, gleiche Ankunftszeit, Keine AG Laufzeit -> Fake Train angehängt (Es wird kein extra Eintrag im Panel generiert, "Mind. 4 Angriffe" bezieht sich auf die Anzahl vor der Zusammenfassung)
+
+Besonderheit Angriffe zusammenfassen:
+Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfassen und als 1 Angriff auswerten
 */
 
 (() => {
@@ -295,7 +298,10 @@ Verhalten:
     function getTrainStatus(attack) {
         const matching = [...supports.values()].filter(support =>
             support.targetId === String(attack.targetId) && support.arrival === attack.arrival);
-        const noble = matching.some(support => support.noble);
+        const exactAttacks = [...attacks.values()].filter(candidate =>
+            String(candidate.targetId) === String(attack.targetId) && candidate.arrival === attack.arrival);
+        const noble = matching.some(support => support.noble) ||
+            exactAttacks.some(candidate => UNITS[candidate.unit]?.id === "snob");
         const tabbed = matching.some(support => {
             if (support.noble) return false;
             const village = tribe?.villageById?.[support.originVillageId];
@@ -304,7 +310,9 @@ Verhalten:
             return tribe?.allyId === settings.allyId &&
                 tribe?.allyByPlayer?.[village.player] === settings.allyId;
         });
-        return { tabbed, noble };
+        const attackCount = exactAttacks.reduce((count, candidate) => count + (candidate.rawCount || 1), 0);
+        const fake = attackCount >= 4 && !noble;
+        return { tabbed, noble, fake };
     }
 
     function isIgnoredAttack(attack) {
@@ -327,14 +335,35 @@ Verhalten:
         }
 
         const next = new Map();
+        const grouped = new Map();
         for (const [id, attack] of snapshot) {
             if (startupAttackIds.has(String(id))) continue;
             if (isIgnoredAttack(attack)) continue;
-            const previous = attacks.get(id);
+
+            const key = `${attack.targetId}_${attack.arrival}_${attack.originVillageId}`;
+            const previous = attacks.get(id) || [...grouped.values()].find(candidate =>
+                `${candidate.targetId}_${candidate.arrival}_${candidate.originVillageId}` === key);
+            const existing = grouped.get(key);
+            if (existing) {
+                existing.rawCount = (existing.rawCount || 1) + 1;
+                existing.summaryIds.push(String(id));
+                if (UNITS[attack.unit]?.id === "snob") {
+                    existing.unit = attack.unit;
+                    existing.scout = false;
+                } else if (!existing.scout && UNITS[attack.unit]?.id === "spy") {
+                    existing.unit = attack.unit;
+                    existing.scout = true;
+                }
+                continue;
+            }
+
+            attack.rawCount = 1;
+            attack.summaryIds = [String(id)];
             attack.calculatedAt = previous?.calculatedAt || now;
             attack.calculatedUntil = previous?.calculatedUntil || now + settings.sendWindow * 60 * 1000;
             attack.travelCache = previous?.travelCache || new Map();
             attack.discoveryOrder = previous?.discoveryOrder || ++discoverySequence;
+            grouped.set(key, attack);
             next.set(id, attack);
         }
         attacks = next;
@@ -516,10 +545,14 @@ Verhalten:
     }
 
     function getLevel(attack, seconds) {
-        if (attack.scout) return 0;
+        if (attack.scout || UNITS[attack.unit]?.id === "spy") return 0;
+        if (UNITS[attack.unit]?.id === "snob") return 2;
         const second = Math.floor(attack.arrival / 1000);
-        if (UNITS[attack.unit].id === "snob" || seconds.get(`${attack.targetId}_${second}`) > 1) return 2;
-        return seconds.has(`${attack.targetId}_${second - 1}`) ? 1 : 0;
+        const exactCount = seconds.get(`${attack.targetId}_${second}`) || 0;
+        if (exactCount > 1) return 2;
+        if ((seconds.get(`${attack.targetId}_${second - 1}`) || 0) > 0 ||
+            (seconds.get(`${attack.targetId}_${second + 1}`) || 0) > 0) return 1;
+        return 0;
     }
 
     function findOptions(attack) {
@@ -689,9 +722,10 @@ Verhalten:
         #itf-panel .itf-body td:nth-child(6) .itf-copy, #itf-panel .itf-body td:nth-child(6) .itf-none {
             display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;
         }
-        .itf-body th:nth-child(7), .itf-body td:nth-child(7) { width: 56px; text-align: center; }
+        .itf-body th:nth-child(7), .itf-body td:nth-child(7) { width: 78px; text-align: center; }
         #itf-panel .itf-body td:nth-child(7) { height: 34px; padding: 3px 4px; text-align: center; vertical-align: middle; }
         #itf-panel .itf-body td:nth-child(7) .itf-train-icons { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+        #itf-panel .itf-body td:nth-child(7) .itf-train-icons img { width: 14px; height: 14px; }
         .itf-body th:nth-child(8), .itf-body td:nth-child(8) { width: 40px; text-align: center; }
         .itf-body td:nth-child(8) { padding: 3px 8px 3px 7px; border-left: 1px solid #9d7a3e; }
         #itf-panel .itf-body th:nth-child(8) { border-left: 1px solid #9d7a3e; text-align: center !important; vertical-align: middle !important; }
@@ -834,9 +868,11 @@ Verhalten:
                 ? `<button type="button" class="btn itf-copy" data-id="${escapeHtml(attack.id)}" title="${players} Spieler, ${others.length} Möglichkeiten">Kopieren (${others.length})</button>`
                 : noOption;
             const trainStatus = getTrainStatus(attack);
+            const catapultUnit = { id: "catapult", name: "Katapult", speed: 30, label: /catapult|katapult/i };
             const trainIcon =
                 `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : '<span class="itf-none">✖</span>'}</span>` +
-                `<span title="${trainStatus.noble ? "AGs angehängt" : "Keine AGs angehängt"}">${trainStatus.noble ? unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1]) : '<span class="itf-none">✖</span>'}</span>`;
+                `<span title="${trainStatus.noble ? "AGs angehängt" : "Keine AGs angehängt"}">${trainStatus.noble ? unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1]) : '<span class="itf-none">✖</span>'}</span>` +
+                `<span title="${trainStatus.fake ? "Fake Train angehängt" : "Kein Fake Train angehängt"}">${trainStatus.fake ? unitIcon(catapultUnit) : '<span class="itf-none">✖</span>'}</span>`;
             return `<tr>
                 <td>${index + 1}</td>
                 <td><span class="itf-dot" style="background:${LEVELS[level].color}" title="${LEVELS[level].name}"></span></td>
