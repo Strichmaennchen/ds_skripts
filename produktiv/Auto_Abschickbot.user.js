@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto: Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.25
+// @version      1.0.26
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -24,7 +24,7 @@
 		[['green dot', 'grüner punkt'], 'inc'],
 		[['red dot', 'roter punkt'], 'inc'],
 		[['support', 'unterstützung'], 'ut'],
-		[['long-term support (lts)', 'stand unterstützung'], 'ut'],
+		[['long-term support (lts)', 'stand unterstützung', 'stand-unterstützung'], 'ut'],
 		[['fast support', 'schnelle unterstützung'], 'ut'],
 		[['fake support', 'fake unterstützung'], 'ut']
 	];
@@ -460,7 +460,8 @@
 	}
 
 	function runPlanner() {
-		if (!document.getElementById('data1')) return;
+		const table = document.getElementById('ap-table');
+		if (!table) return;
 
 		const settings = readSettings();
 		const plannerId = location.pathname.match(/attackPlanner\/(\d+)/)?.[1] || location.pathname;
@@ -525,11 +526,11 @@
 			#auto-abschickbot-panel #auto-abschickbot-reset { border-color: #a57a43; }
 			#auto-abschickbot-panel #auto-abschickbot-open-now { grid-column: span 2; border-color: #286342; }
 			#auto-abschickbot-open-now[hidden] { display: none !important; }
-			#data1 th[data-auto-send-header], #data1 td[data-auto-send-cell] { min-width: 82px; width: 82px; text-align: center; }
-			#data1 td[data-auto-send-cell] input { width: 16px; height: 16px; cursor: pointer; accent-color: #286342; }
-			#data1 td[data-auto-send-cell] .auto-send-status { display: inline-block; margin-left: 8px; font-size: 16px; font-weight: bold; }
-			#data1 td[data-auto-send-cell] .auto-send-status[data-sent="true"] { color: #178044; }
-			#data1 td[data-auto-send-cell] .auto-send-status[data-sent="false"] { color: #c62828; }
+			#ap-table th[data-auto-send-header], #ap-table td[data-auto-send-cell] { min-width: 82px; width: 82px; text-align: center; }
+			#ap-table td[data-auto-send-cell] input { width: 16px; height: 16px; cursor: pointer; accent-color: #286342; }
+			#ap-table td[data-auto-send-cell] .auto-send-status { display: inline-block; margin-left: 8px; font-size: 16px; font-weight: bold; }
+			#ap-table td[data-auto-send-cell] .auto-send-status[data-sent="true"] { color: #178044; }
+			#ap-table td[data-auto-send-cell] .auto-send-status[data-sent="false"] { color: #c62828; }
 			#auto-abschickbot-panel.is-collapsed { width: 50px; padding: 0; border: 0; background: transparent; box-shadow: none; }
 			#auto-abschickbot-panel.is-collapsed .header { display: block; }
 			#auto-abschickbot-panel.is-collapsed .heading,
@@ -620,7 +621,6 @@
 		};
 
 		const getRows = () => {
-			const table = document.getElementById('data1');
 			if (window.jQuery?.fn?.dataTable?.isDataTable?.(table)) {
 				return window.jQuery(table).DataTable().rows({ search: 'applied' }).nodes().toArray();
 			}
@@ -628,8 +628,6 @@
 		};
 
 		const isPlanReady = () => {
-			const table = document.getElementById('data1');
-			if (!table) return false;
 			if (table.dataset.tmGlobalFilter === 'loading') return false;
 			if (table.dataset.tmGlobalFilter === 'ready' || table.dataset.tmGlobalFilter === 'error') return true;
 			if (document.getElementById('tm-attack-filter-toolbar')) return false;
@@ -686,10 +684,10 @@
 		};
 
 		const getRowIdentity = row => {
-			const anchor = row.cells[11]?.querySelector('a[href*="game.php"]');
+			const anchor = row.querySelector('td.actions a[href*="game.php"], a[href*="game.php"]');
 			const icon = anchor?.querySelector('i');
-			const idSource = row.querySelector('[onclick*="edit("]')?.getAttribute('onclick') || '';
-			const id = idSource.match(/edit\s*\(\s*['"]?(\d+)/)?.[1];
+			const id = row.dataset.id || row.querySelector('[data-edit]')?.getAttribute('data-edit') ||
+				(row.querySelector('[onclick*="edit("]')?.getAttribute('onclick') || '').match(/edit\s*\(\s*['"]?(\d+)/)?.[1];
 			const dsuId = (icon?.getAttribute('onclick') || anchor?.getAttribute('onclick') || '').match(/sendattack\s*\(\s*['"]?(\d+)/)?.[1] || null;
 			if (!id && !dsuId && !anchor) return null;
 			const idKey = id || anchor?.href || dsuId;
@@ -700,34 +698,27 @@
 		const readCommand = row => {
 			const identity = getRowIdentity(row);
 			const { anchor, icon } = identity || {};
-			const type = (row.cells[6]?.querySelector('[data-content]')?.getAttribute('data-content') || row.cells[6]?.innerText || '').trim();
-			const buildingTarget = isCatapultCell(row.cells[5]) ? getBuildingTarget(row.cells[6]) : null;
+			const typeCell = row.cells[1];
+			const type = (typeCell?.querySelector('[data-content]')?.getAttribute('data-content') || typeCell?.innerText || '').trim();
+			const buildingTarget = getBuildingTarget(typeCell) || (isCatapultCell(row.cells[4]) ? getBuildingTarget(row.cells[1]) : null);
 			const action = buildingTarget ? 'inc' : getActionForType(type);
-			const sendTimeText = row.cells[7]?.innerText || '';
+			const sendTimeText = row.cells[5]?.innerText || '';
 			const sendAt = parseSendTime(sendTimeText);
 			const sendWallTime = parsePlanWallTime(sendTimeText);
-			if (!anchor || !icon || !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo')) || !Number.isFinite(sendAt) || !Number.isFinite(sendWallTime)) return null;
+			if (!anchor || (icon && !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo'))) || !Number.isFinite(sendAt) || !Number.isFinite(sendWallTime)) return null;
 
-			return { ...identity, type, action, buildingTarget, sendAt, sendWallTime, href: anchor.href, iconClass: icon.className, autoSend: getAutoSendValue(identity.idKey) };
+			return { ...identity, type, action, buildingTarget, sendAt, sendWallTime, href: anchor.href, iconClass: icon?.className || '', autoSend: getAutoSendValue(identity.idKey) };
 		};
 
 		const ensureAutoSendColumn = () => {
-			const table = document.getElementById('data1');
 			const thead = table?.querySelector('thead');
-			const headerRow = thead && [...thead.querySelectorAll('tr')].find(row => !row.classList.contains('tm-filter-row'));
+			const headerRow = thead?.querySelector('tr');
 			if (headerRow && !headerRow.querySelector('th[data-auto-send-header]')) {
 				const header = document.createElement('th');
 				header.dataset.autoSendHeader = 'true';
 				header.textContent = 'Auto Send';
 				header.setAttribute('aria-label', 'Auto Send');
 				headerRow.appendChild(header);
-			}
-
-			const filterRow = thead?.querySelector('tr.tm-filter-row');
-			if (filterRow && !filterRow.querySelector('th[data-auto-send-filter]')) {
-				const filterCell = document.createElement('th');
-				filterCell.dataset.autoSendFilter = 'true';
-				filterRow.appendChild(filterCell);
 			}
 
 			for (const row of table?.querySelectorAll('tbody tr') || []) {
@@ -775,7 +766,6 @@
 
 		let autoSendObserver = null;
 		const installAutoSendColumn = () => {
-			const table = document.getElementById('data1');
 			if (!table) return;
 			ensureAutoSendColumn();
 			if (window.jQuery?.fn?.dataTable?.isDataTable?.(table) && !table.dataset.autoSendDrawBound) {
@@ -848,15 +838,14 @@
 
 		const notifyDsuSendButton = command => {
 			const row = getRows().find(candidate => readCommand(candidate)?.idKey === command.idKey);
-			const anchor = row?.cells[11]?.querySelector('a[href*="game.php"]');
-			const icon = anchor?.querySelector('i');
-			if (anchor && icon) {
+			const anchor = row?.querySelector('td.actions a[href*="game.php"], a[href*="game.php"]');
+			if (anchor) {
 				const preventDuplicateNavigation = event => {
 					if (anchor.contains(event.target)) event.preventDefault();
 				};
 				document.addEventListener('click', preventDuplicateNavigation, true);
 				notifyingDsu = true;
-				try { icon.click(); } finally {
+				try { anchor.click(); } finally {
 					notifyingDsu = false;
 					document.removeEventListener('click', preventDuplicateNavigation, true);
 				}
@@ -1112,11 +1101,11 @@
 		document.addEventListener('click', event => {
 			if (notifyingDsu || !event.isTrusted) return;
 			const anchor = event.target.closest?.('a[href*="game.php"]');
-			const row = anchor?.closest('#data1 tbody tr');
-			if (!row || row.cells[11] !== anchor.closest('td')) return;
+			const row = anchor?.closest('#ap-table tbody tr');
+			if (!row || !anchor.closest('td.actions')) return;
 			const identity = getRowIdentity(row);
-			if (!identity || identity.anchor !== anchor || !identity.icon ||
-				!(identity.icon.classList.contains('fa-play-circle') || identity.icon.classList.contains('fa-redo'))) return;
+			if (!identity || identity.anchor !== anchor || (identity.icon &&
+				!(identity.icon.classList.contains('fa-play-circle') || identity.icon.classList.contains('fa-redo')))) return;
 			if (!identity.attackId) {
 				console.error('Auto Abschickbot: Angriffs-ID für angeklickten Befehl nicht erkannt.');
 				render('Angeklickter Befehl konnte nicht gespeichert werden: Angriffs-ID fehlt.');
