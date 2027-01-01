@@ -763,7 +763,7 @@ Funktionsbeschreibung (Sollverhalten):
             xmark: '<path d="M183.1 137.4C170.6 124.9 150.3 124.9 137.8 137.4C125.3 149.9 125.3 170.2 137.8 182.7L275.2 320L137.9 457.4C125.4 469.9 125.4 490.2 137.9 502.7C150.4 515.2 170.7 515.2 183.2 502.7L320.5 365.3L457.9 502.6C470.4 515.1 490.7 515.1 503.2 502.6C515.7 490.1 515.7 469.8 503.2 457.3L365.8 320L503.1 182.6C515.6 170.1 515.6 149.8 503.1 137.3C490.6 124.8 470.3 124.8 457.8 137.3L320.5 274.7L183.1 137.4z"/>',
             check: '<path d="M530.8 134.1C545.1 144.5 548.3 164.5 537.9 178.8L281.9 530.8C276.4 538.4 267.9 543.1 258.5 543.9C249.1 544.7 240 541.2 233.4 534.6L105.4 406.6C92.9 394.1 92.9 373.8 105.4 361.3C117.9 348.8 138.2 348.8 150.7 361.3L252.2 462.8L486.2 141.1C496.6 126.8 516.6 123.6 530.9 134z"/>'
         };
-        return `<svg class="itf-icon ${className}" viewBox="0 0 640 640" aria-hidden="true" focusable="false">${paths[name]}</svg>`;
+        return `<svg class="itf-icon ${className}" viewBox="0 0 640 640" aria-hidden="true" focusable="false" fill="currentColor">${paths[name]}</svg>`;
     };
     const trashIcon = iconSvg("trash");
     const addIcon = iconSvg("circle-plus");
@@ -778,7 +778,7 @@ Funktionsbeschreibung (Sollverhalten):
     const style = document.createElement("style");
     style.textContent = `
         #itf-panel, #itf-panel * { box-sizing: border-box; }
-        #itf-panel .itf-icon { display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; }
+        #itf-panel .itf-icon { display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; fill: currentColor; }
         #itf-panel { position: fixed; left: 0; top: 22%; width: 628px; height: 62vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
             display: flex; flex-direction: column; background: #f4e4bc; border: 2px solid #7d510f; border-left: 0;
             border-radius: 0 6px 6px 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-family: Verdana, Arial, sans-serif; font-size: 11px; line-height: normal; text-align: left; }
@@ -791,13 +791,15 @@ Funktionsbeschreibung (Sollverhalten):
         .itf-title-actions { display: flex; align-items: center; align-self: stretch; gap: 4px; }
         #itf-panel .itf-reset { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 3px; border: 0; background: transparent !important; color: #d32f2f; position: relative; z-index: 3; pointer-events: auto; }
         #itf-panel .itf-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; line-height: 24px; }
-        #itf-panel .itf-power { width: 24px; height: 24px; min-height: 24px; padding: 0; margin: 0; border: 0; background: transparent !important; cursor: pointer; box-shadow: none; font-size: 20px !important; }
-        #itf-panel .itf-power.itf-on { color: #2e9e2e !important; }
-        #itf-panel .itf-power.itf-off { color: #d32f2f !important; }
+        #itf-panel .itf-power { width: 24px; height: 24px; min-height: 24px; padding: 0; margin: 0; border: 0; background: transparent !important; cursor: pointer; box-shadow: none; font-size: 22px !important; }
+        #itf-panel .itf-power.itf-on { color: #168a16 !important; }
+        #itf-panel .itf-power.itf-off { color: #c62828 !important; }
+        #itf-panel .itf-power .itf-icon { fill: currentColor; }
         .itf-auto-status { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-        .itf-auto-dot { display: inline-flex; align-items: center; font-size: 9px; }
-        .itf-auto-dot.itf-on { color: #2e9e2e; }
-        .itf-auto-dot.itf-off { color: #d32f2f; }
+        .itf-auto-dot { display: inline-flex; align-items: center; font-size: 10px; }
+        .itf-auto-dot.itf-on { color: #168a16; }
+        .itf-auto-dot.itf-off { color: #c62828; }
+        #itf-panel .itf-auto-dot .itf-icon { fill: currentColor; }
         .itf-controls { display: grid; gap: 4px; padding: 5px 8px; }
         .itf-controls-row { display: grid; align-items: center; width: 100%; }
         .itf-controls-row.first-info { grid-template-columns: 25% 75%; column-gap: 0; }
@@ -878,13 +880,27 @@ Funktionsbeschreibung (Sollverhalten):
         .itf-options img { width: 14px; height: 14px; }
         .itf-none { color: #d32f2f; font-weight: bold; font-size: 14px; }
         .itf-check { color: #2e9e2e; font-size: 16px; width: 16px !important; height: 16px !important; }
-        #itf-panel .itf-reset { font-size: 16px !important; color: #d32f2f !important; }
-        #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { font-size: 16px !important; }
-        #itf-panel .itf-delete, #itf-panel .itf-ignore-remove { color: #af281d !important; }
-        #itf-panel .itf-ignore-add { color: #00a800 !important; }
+        #itf-panel .itf-reset { width: 28px !important; height: 28px !important; min-height: 28px !important; font-size: 18px !important; color: #c62828 !important; }
+        #itf-panel .itf-reset .itf-icon { fill: currentColor; }
+        #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add {
+            width: 28px !important; height: 28px !important; min-height: 28px !important;
+            font-size: 18px !important; border: 1px solid transparent; border-radius: 3px;
+        }
+        #itf-panel .itf-delete .itf-icon,
+        #itf-panel .itf-ignore-remove .itf-icon,
+        #itf-panel .itf-ignore-add .itf-icon { width: 18px; height: 18px; fill: currentColor; }
         #itf-panel .btn, #itf-panel button { height: 24px; margin: 0; padding: 1px 5px; border: 1px solid #9a7437; border-radius: 3px; background: linear-gradient(#fff9e8, #ead6a2) !important; color: #2c1d0b !important; box-shadow: none !important; text-shadow: none !important; font-family: Verdana, Arial, sans-serif !important; font-size: 10px !important; font-weight: normal !important; line-height: 16px; }
         #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { width: 24px; min-height: 24px; justify-content: center; padding: 0; border: 0; background: transparent !important; }
         .itf-body th:nth-child(8) { font-family: sans-serif; font-size: 16px; font-weight: normal; text-transform: none; }
+        #itf-panel button.itf-delete,
+        #itf-panel button.itf-ignore-remove { color: #c62828 !important; border-color: #c62828 !important; }
+        #itf-panel button.itf-ignore-add { color: #168a16 !important; border-color: #168a16 !important; }
+        #itf-panel button.itf-delete .itf-icon,
+        #itf-panel button.itf-ignore-remove .itf-icon { fill: #c62828 !important; }
+        #itf-panel button.itf-ignore-add .itf-icon { fill: #168a16 !important; }
+        #itf-panel button.itf-delete:hover,
+        #itf-panel button.itf-ignore-remove:hover { color: #a01414 !important; background: #ffe4e4 !important; }
+        #itf-panel button.itf-ignore-add:hover { color: #0f6e0f !important; background: #e4f4e4 !important; }
     `;
     document.head.appendChild(style);
 
