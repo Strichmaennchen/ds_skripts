@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.50
+// @version      1.2.51
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -750,10 +750,25 @@ Funktionsbeschreibung (Sollverhalten):
     }
 
     const unitIcon = unit => `<img src="/graphic/unit/unit_${unit.id}.png" alt="${unit.name}" title="${unit.name}">`;
-    const trashIcon = '<i class="fa-solid fa-trash" aria-hidden="true"></i>';
-    const addIcon = '<i class="fa-solid fa-circle-plus" aria-hidden="true"></i>';
-    const noOption = '<span class="itf-none" title="Keine Möglichkeit"><i class="fa-solid fa-xmark" aria-hidden="true"></i></span>';
-    const tabbedIcon = '<i class="fa-solid fa-check itf-check" aria-hidden="true"></i>';
+    const iconSvg = (name, className = "") => {
+        const paths = {
+            "toggle-on": '<rect x="1" y="4" width="22" height="16" rx="8" fill="currentColor"/><circle cx="16" cy="12" r="6" fill="#fff"/>',
+            "toggle-off": '<rect x="1" y="4" width="22" height="16" rx="8" fill="currentColor"/><circle cx="8" cy="12" r="6" fill="#fff"/>',
+            circle: '<circle cx="12" cy="12" r="10" fill="currentColor"/>',
+            "rotate-right": '<path d="M20.5 8A9 9 0 0 0 4 6.2L2 8.5V3h5.5L5.4 5.1A7 7 0 1 1 5 15H2.9a9 9 0 1 0 17.6-7Z" fill="currentColor"/><path d="M2 3h2v5H2z" fill="currentColor"/>',
+            "chevron-down": '<path d="m5 8 7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>',
+            "chevron-up": '<path d="m5 16 7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>',
+            "circle-plus": '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M12 6v12M6 12h12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
+            trash: '<path d="M4 7h16l-1.2 14H5.2L4 7Zm3-4h10l1 2H6l1-2Zm-5 2h20v2H2V5Z" fill="currentColor"/><path d="M9 10v8m6-8v8" stroke="#fff" stroke-width="1.5"/>',
+            xmark: '<path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>',
+            check: '<path d="m4 12 5 5L20 6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        };
+        return `<svg class="itf-icon ${className}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[name]}</svg>`;
+    };
+    const trashIcon = iconSvg("trash");
+    const addIcon = iconSvg("circle-plus");
+    const noOption = `<span class="itf-none" title="Keine Möglichkeit">${iconSvg("xmark")}</span>`;
+    const tabbedIcon = iconSvg("check", "itf-check");
 
     function gameUrl(villageId, query) {
         const sitter = new URLSearchParams(location.search).get("t");
@@ -763,6 +778,7 @@ Funktionsbeschreibung (Sollverhalten):
     const style = document.createElement("style");
     style.textContent = `
         #itf-panel, #itf-panel * { box-sizing: border-box; }
+        #itf-panel .itf-icon { display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; }
         #itf-panel { position: fixed; left: 0; top: 22%; width: 628px; height: 62vh; max-width: 100vw; max-height: calc(100vh - 8px); z-index: 12000;
             display: flex; flex-direction: column; background: #f4e4bc; border: 2px solid #7d510f; border-left: 0;
             border-radius: 0 6px 6px 0; box-shadow: 2px 0 8px rgba(0,0,0,.4); font-family: Verdana, Arial, sans-serif; font-size: 11px; line-height: normal; text-align: left; }
@@ -779,7 +795,7 @@ Funktionsbeschreibung (Sollverhalten):
         #itf-panel .itf-power.itf-on { color: #2e9e2e !important; }
         #itf-panel .itf-power.itf-off { color: #d32f2f !important; }
         .itf-auto-status { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-        .itf-auto-dot { font-size: 9px; }
+        .itf-auto-dot { display: inline-flex; align-items: center; font-size: 9px; }
         .itf-auto-dot.itf-on { color: #2e9e2e; }
         .itf-auto-dot.itf-off { color: #d32f2f; }
         .itf-controls { display: grid; gap: 4px; padding: 5px 8px; }
@@ -854,14 +870,14 @@ Funktionsbeschreibung (Sollverhalten):
         #itf-panel .itf-body td:nth-child(8) .itf-delete { display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; }
         .itf-body tbody tr:nth-child(odd) { background: #fff5da; }
         .itf-body tbody tr:nth-child(even) { background: #e3cd94; }
-        .itf-dot { font-size: 12px; }
+        .itf-dot { width: 12px; height: 12px; }
         .itf-options { display: flex; flex-wrap: wrap; gap: 2px; }
         .itf-options a { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px !important; font-size: 10px !important; }
         #itf-panel .itf-options { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
         #itf-panel .itf-options .btn { display: inline-flex; align-items: center; white-space: nowrap; }
         .itf-options img { width: 14px; height: 14px; }
         .itf-none { color: #d32f2f; font-weight: bold; font-size: 14px; }
-        .itf-check { color: #2e9e2e; font-size: 16px; }
+        .itf-check { color: #2e9e2e; font-size: 16px; width: 16px !important; height: 16px !important; }
         #itf-panel .itf-reset { font-size: 16px !important; color: #d32f2f !important; }
         #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { font-size: 16px !important; }
         #itf-panel .itf-delete, #itf-panel .itf-ignore-remove { color: #af281d !important; }
@@ -879,12 +895,12 @@ Funktionsbeschreibung (Sollverhalten):
             <div class="itf-title-left">
                 <button type="button" class="itf-power" title="Tabfinder ein-/ausschalten" aria-label="Tabfinder ein-/ausschalten"></button>
                 <span class="itf-title-name">Tabfinder /</span>
-                <span class="itf-auto-status"><i class="fa-solid fa-circle itf-auto-dot"></i> Auto Fetch</span>
+                <span class="itf-auto-status"><span class="itf-auto-dot">${iconSvg("circle")}</span> Auto Fetch</span>
                 <span class="itf-count"></span>
             </div>
             <div class="itf-title-actions">
                 <button type="button" class="itf-reset" title="Tabelle zurücksetzen" aria-label="Tabelle zurücksetzen">
-                    <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+                    ${iconSvg("rotate-right")}
                 </button>
                 <span class="itf-toggle"></span>
             </div>
@@ -934,20 +950,20 @@ Funktionsbeschreibung (Sollverhalten):
     let lastHtml = "";
 
     find(".itf-power").classList.add(settings.active ? "itf-on" : "itf-off");
-    find(".itf-power").innerHTML = settings.active ? '<i class="fa-solid fa-toggle-on" aria-hidden="true"></i>' : '<i class="fa-solid fa-toggle-off" aria-hidden="true"></i>';
+    find(".itf-power").innerHTML = settings.active ? iconSvg("toggle-on") : iconSvg("toggle-off");
     find(".itf-power").setAttribute("aria-pressed", String(settings.active));
     find(".itf-auto-dot").classList.add(settings.refresh > 0 ? "itf-on" : "itf-off");
-    find(".itf-toggle").innerHTML = settings.collapsed ? '<i class="fa-solid fa-chevron-down" aria-hidden="true"></i>' : '<i class="fa-solid fa-chevron-up" aria-hidden="true"></i>';
+    find(".itf-toggle").innerHTML = settings.collapsed ? iconSvg("chevron-down") : iconSvg("chevron-up");
 
     function render() {
         panel.classList.toggle("itf-collapsed", settings.collapsed);
         find(".itf-power").classList.toggle("itf-on", settings.active);
         find(".itf-power").classList.toggle("itf-off", !settings.active);
-        find(".itf-power").innerHTML = settings.active ? '<i class="fa-solid fa-toggle-on" aria-hidden="true"></i>' : '<i class="fa-solid fa-toggle-off" aria-hidden="true"></i>';
+        find(".itf-power").innerHTML = settings.active ? iconSvg("toggle-on") : iconSvg("toggle-off");
         find(".itf-power").setAttribute("aria-pressed", String(settings.active));
         find(".itf-auto-dot").classList.toggle("itf-on", settings.refresh > 0);
         find(".itf-auto-dot").classList.toggle("itf-off", settings.refresh === 0);
-        find(".itf-toggle").innerHTML = settings.collapsed ? '<i class="fa-solid fa-chevron-down" aria-hidden="true"></i>' : '<i class="fa-solid fa-chevron-up" aria-hidden="true"></i>';
+        find(".itf-toggle").innerHTML = settings.collapsed ? iconSvg("chevron-down") : iconSvg("chevron-up");
 
         const seconds = new Map();
         for (const attack of attacks.values()) {
@@ -1004,13 +1020,13 @@ Funktionsbeschreibung (Sollverhalten):
                 ? `<span title="AGs angehängt">${unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1])}</span>`
                 : trainStatus.fake
                     ? `<span class="itf-fake-train" title="Fake Train angehängt">${unitIcon(catapultUnit)}<span class="itf-fake-train-label">Fake Train</span></span>`
-                    : '<span title="Keine AGs angehängt" class="itf-none"><i class="fa-solid fa-xmark" aria-hidden="true"></i></span>';
+                    : `<span title="Keine AGs angehängt" class="itf-none">${iconSvg("xmark")}</span>`;
             const trainIcon =
-                `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : '<span class="itf-none"><i class="fa-solid fa-xmark" aria-hidden="true"></i></span>'}</span>` +
+                `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : noOption}</span>` +
                 secondTrainIcon;
             return `<tr>
                 <td>${index + 1}</td>
-                <td><i class="fa-solid fa-circle itf-dot" style="color:${LEVELS[level].color}" title="${LEVELS[level].name}"></i></td>
+                <td>${iconSvg("circle", "itf-dot").replace("<svg ", `<svg style="color:${LEVELS[level].color}" title="${LEVELS[level].name}" `)}</td>
                 <td><a href="${escapeHtml(gameUrl(game_data.village.id, `screen=info_village&id=${attack.targetId}`))}" ` +
                 `target="_blank" rel="noopener" title="Ankunft ${formatDateTime(attack.arrival)}">${attack.target.x}|${attack.target.y}</a></td>
                 <td>${unitIcon(UNITS[attack.unit])}</td>
