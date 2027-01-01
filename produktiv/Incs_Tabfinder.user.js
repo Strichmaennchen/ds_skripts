@@ -11,26 +11,56 @@
 // ==/UserScript==
 
 /*
-Befehlsübersicht wird zum Start einmalig als Baseline geladen.
-Ab dann werden neue Befehle beachtet.
+Funktionsbeschreibung (Sollverhalten):
 
-Befehlsübersicht, neue Angriffe grundsätzlich:
-Angriff auf gleiches Ziel, Ankunft 1 Sekunde dahinter -> Krit. Gelb
-Angriff auf gleiches Ziel, gleiche Ankunftszeit -> Krit. Rot
-Restliche Angriffe -> Krit. Grün
+- **Baseline:**
+  - Beim Start die Befehlsübersicht einmalig als Baseline einlesen.
+  - Baseline-Befehle dienen als Vergleichsdaten und werden nicht als neue Panel-Einträge behandelt.
+  - Danach neue Angriffe mit Baseline-Befehlen und anderen erfassten Angriffen vergleichen.
 
-Besonderheit Einheiten:
-Spy Laufzeit -> Krit. Grün
-AG Laufzeit -> Krit. Rot
+- **Kritikalität:**
+  - Ankunftszeiten für den Vergleich auf die Sekunde genau betrachten.
+  - Gleiches Ziel und gleiche Ankunftssekunde -> Rot.
+  - Gleiches Ziel und genau eine Sekunde spätere Ankunft -> Gelb.
+  - Alle übrigen Angriffe -> Grün.
+  - Erkannte Späher-Laufzeit -> immer Grün.
+  - Erkannte AG-Laufzeit -> immer Rot.
+  - Die Späher- und AG-Regeln haben Vorrang vor den allgemeinen Zeitregeln.
 
-Für Angriffe im Panel bezüglich Spalte Train?:
-Grundsätzlich -> Nicht Getabbt / Keine AGs angehängt
-Eigene Unterstützung oder Unterstützung aus Stamm auf gleiches Ziel, gleiche Ankunftszeit, noch keine AGs angehängt -> Getabbt
-Angriff auf gleiches Ziel, gleiche Ankunftszeit, AG Laufzeit -> AGs angehängt (Es wird kein extra Eintrag im Panel generiert)
-Mind. 4 Angriffe auf gleiches Ziel, gleiche Ankunftszeit, Keine AG Laufzeit -> Fake Train angehängt (Es wird kein extra Eintrag im Panel generiert, "Mind. 4 Angriffe" bezieht sich auf die Anzahl vor der Zusammenfassung)
+- **Zusammenfassen:**
+  - Angriffe nur zusammenfassen, wenn Ziel, Ankunftssekunde, Herkunftsdorf und erkannte Laufzeit/Einheit übereinstimmen.
+  - Angriffe, die nicht alle diese Kriterien erfüllen, bleiben getrennte Panel-Einträge.
+  - Die Anzahl für Fake Trains vor dem Zusammenfassen ermitteln.
 
-Besonderheit Angriffe zusammenfassen:
-Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfassen und als 1 Angriff auswerten
+- **Tab-Status:**
+  - Tab- und AG-Symbole im Panel unabhängig voneinander anzeigen.
+  - Passende Unterstützung: gleiches Ziel und gleiche Ankunftssekunde, aus dem eigenen Dorf oder einem konfiguriert zugelassenen Stammesdorf.
+  - Passende Unterstützung ohne passenden AG-Angriff -> „Getabbt“.
+  - Keine passende Unterstützung -> „Nicht Getabbt“.
+  - Wenn passende AG-Angriffe existieren, „Getabbt“ nur anzeigen, wenn eine passende Unterstützungszeile in der per Fetch gelesenen Übersicht oberhalb einer passenden AG-Zeile steht.
+  - Wenn passende AG-Angriffe existieren, aber keine passende Unterstützung oberhalb einer passenden AG-Zeile steht -> „Nicht Getabbt“.
+  - „Oberhalb“ bezeichnet die Reihenfolge der Zeilen in der ausgelesenen Übersicht.
+
+- **AG-Zuordnung:**
+  - AG-Angriff bedeutet: Angriff mit erkannter AG-Laufzeit.
+  - AG-Angriffe an alle vorhandenen Nicht-AG-Panel-Einträge mit gleichem Ziel und gleicher Ankunftssekunde anhängen.
+  - Herkunft und Laufzeit der Panel-Einträge sind für diese Zuordnung unerheblich.
+  - Jeder passende Panel-Eintrag zeigt das AG-Symbol beziehungsweise den Status „AGs angehängt“.
+  - Ein AG-Angriff bekommt keinen eigenen Panel-Eintrag, wenn mindestens ein passender Nicht-AG-Panel-Eintrag existiert.
+  - Gibt es keinen passenden Nicht-AG-Panel-Eintrag mit gleichem Ziel und gleicher Ankunftssekunde, bleibt der AG-Angriff als eigener Panel-Eintrag sichtbar.
+
+- **Fake Train:**
+  - Voraussetzung: mindestens vier einzelne Angriffe mit gleichem Ziel, gleicher Ankunftssekunde, gleichem Herkunftsdorf und gleicher erkannter Laufzeit/Einheit.
+  - Keiner der mindestens vier Angriffe darf eine erkannte AG-Laufzeit haben.
+  - Die Mindestanzahl vor dem Zusammenfassen prüfen.
+  - Jeden Panel-Eintrag dieser qualifizierenden Gruppe mit „Fake Train angehängt“ markieren.
+  - Für den Fake Train keinen eigenen Panel-Eintrag erzeugen.
+
+- **Spalte Train?:**
+  - Es gibt 2 Symbole in der Spalte. 1 Symbol für den Tab-Status und 1 Symbol für den AG-Status.
+  - Zustände für Tab-Status: „Nicht Getabbt“ und „Getabbt“
+  - Zustände für AG-Status: „Keine AGs angehängt“, „AGs angehängt“ und „Fake Train angehängt“
+  - Wenn AGs und Fake Train zugleich zutreffen, zeigt das AG-Symbol „AGs angehängt“; pro Symbol wird genau ein Zustand angezeigt.
 */
 
 (() => {
@@ -299,7 +329,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
 
         const knownUnits = load("units", {});
         const result = new Map();
-        for (const row of table.rows) {
+        for (const [overviewOrder, row] of [...table.rows].entries()) {
             const firstCellText = row.cells[0]?.textContent.trim().toLowerCase() || "";
             if (row.dataset.commandType !== "attack" && !firstCellText.startsWith("angriff")) continue;
             const checkbox = row.querySelector('input[name^="id_"]');
@@ -318,7 +348,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
             const originVillageId = (originHref.match(/[?&](?:id|village)=(\d+)/) || [])[1] || "";
             const unit = detectUnit(origin, target, arrival, label, knownUnits[id]);
             const scout = UNITS[unit]?.id === "spy" || isScoutAttack(row, label);
-            result.set(id, { id, target, targetId, originVillageId, arrival, unit, scout });
+            result.set(id, { id, target, targetId, originVillageId, arrival, unit, scout, overviewOrder });
         }
         console.log(`[Incs Tabfinder] Angriffsübersicht auslesen beendet: ${result.size} Angriff(e).`);
         return result;
@@ -336,7 +366,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         if (targetColumn < 0 || originColumn < 0 || arrivalColumn < 0) return new Map();
 
         const result = new Map();
-        for (const row of table.rows) {
+        for (const [overviewOrder, row] of [...table.rows].entries()) {
             if (row.dataset.commandType !== "support") continue;
             const checkbox = row.querySelector('input[name^="id_"]');
             if (!checkbox) continue;
@@ -348,33 +378,45 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
             const targetId = (href.match(/[?&]id=(\d+)/) || href.match(/[?&]village=(\d+)/))?.[1];
             const originHref = row.cells[originColumn]?.querySelector("a")?.getAttribute("href") || "";
             const originVillageId = (originHref.match(/[?&](?:id|village)=(\d+)/) || [])[1] || "";
-            const label = row.querySelector(".quickedit-label")?.textContent || "";
-            const html = row.innerHTML || "";
-            const noble = /\b(ag|adelsg|snob)\b|unit_(?:snob|noble)|snob\.png/i.test(`${label} ${html}`);
             if (!target || !targetId || !arrival || arrival < serverNow()) continue;
-            result.set(id, { id, targetId, arrival, originVillageId, noble });
+            result.set(id, { id, targetId, arrival, originVillageId, overviewOrder });
         }
         return result;
     }
 
+    const arrivalSecond = arrival => Math.floor(Number(arrival) / 1000);
+    const sameTargetSecond = (first, second) =>
+        String(first.targetId) === String(second.targetId) &&
+        arrivalSecond(first.arrival) === arrivalSecond(second.arrival);
+    const originKey = attack => attack.originVillageId || `${attack.origin?.x ?? ""}|${attack.origin?.y ?? ""}`;
+    const isNobleAttack = attack => UNITS[attack.unit]?.id === "snob";
+
     function getTrainStatus(attack) {
-        const matching = [...supports.values()].filter(support =>
-            support.targetId === String(attack.targetId) && support.arrival === attack.arrival);
-        const exactAttacks = [...attacks.values()].filter(candidate =>
-            String(candidate.targetId) === String(attack.targetId) && candidate.arrival === attack.arrival);
-        const noble = matching.some(support => support.noble) ||
-            exactAttacks.some(candidate => UNITS[candidate.unit]?.id === "snob");
-        const tabbed = matching.some(support => {
-            if (support.noble) return false;
+        const matchingSupports = [...supports.values()].filter(support => sameTargetSecond(support, attack));
+        const exactAttacks = [...attacks.values()].filter(candidate => sameTargetSecond(candidate, attack));
+        const matchingNobleAttacks = exactAttacks.filter(isNobleAttack);
+        const noble = matchingNobleAttacks.length > 0;
+        const eligibleSupports = matchingSupports.filter(support => {
             const village = tribe?.villageById?.[support.originVillageId];
             if (!village) return false;
             if (String(village.player) === String(game_data.player.id)) return true;
             return tribe?.allyId === settings.allyId &&
                 tribe?.allyByPlayer?.[village.player] === settings.allyId;
         });
-        const attackCount = exactAttacks.reduce((count, candidate) => count + (candidate.rawCount || 1), 0);
-        const fake = attackCount >= 4 && !noble;
+        const tabbed = eligibleSupports.some(support =>
+            matchingNobleAttacks.length === 0 ||
+            matchingNobleAttacks.some(nobleAttack => support.overviewOrder < nobleAttack.overviewOrder));
+        const sameFakeTrainGroup = exactAttacks.filter(candidate =>
+            originKey(candidate) === originKey(attack) && candidate.unit === attack.unit);
+        const attackCount = sameFakeTrainGroup.reduce((count, candidate) => count + (candidate.rawCount || 1), 0);
+        const fake = !isNobleAttack(attack) && attackCount >= 4;
         return { tabbed, noble, fake };
+    }
+
+    function isAttachedNobleAttack(attack, panelAttacks) {
+        if (!isNobleAttack(attack)) return false;
+        return panelAttacks.some(candidate =>
+            candidate !== attack && !candidate.baseline && !isNobleAttack(candidate) && sameTargetSecond(candidate, attack));
     }
 
     function isIgnoredAttack(attack) {
@@ -414,7 +456,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
                 continue;
             }
 
-            const key = `${attack.targetId}_${attack.arrival}_${attack.originVillageId}`;
+            const key = `${attack.targetId}_${arrivalSecond(attack.arrival)}_${originKey(attack)}_${attack.unit}`;
             const previous = attacks.get(id);
             const existing = grouped.get(key);
             if (existing) {
@@ -628,8 +670,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         const second = Math.floor(attack.arrival / 1000);
         const exactCount = seconds.get(`${attack.targetId}_${second}`) || 0;
         if (exactCount > 1) return 2;
-        if ((seconds.get(`${attack.targetId}_${second - 1}`) || 0) > 0 ||
-            (seconds.get(`${attack.targetId}_${second + 1}`) || 0) > 0) return 1;
+        if ((seconds.get(`${attack.targetId}_${second - 1}`) || 0) > 0) return 1;
         return 0;
     }
 
@@ -906,8 +947,10 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
             const key = `${attack.targetId}_${Math.floor(attack.arrival / 1000)}`;
             seconds.set(key, (seconds.get(key) || 0) + (attack.rawCount || 1));
         }
-        const visible = [...attacks.values()]
+        const allAttacks = [...attacks.values()];
+        const visible = allAttacks
             .filter(attack => !attack.baseline)
+            .filter(attack => !isAttachedNobleAttack(attack, allAttacks))
             .map(attack => ({ attack, level: getLevel(attack, seconds) }))
             .filter(entry => entry.level >= settings.level)
             .sort((a, b) => b.attack.discoveryOrder - a.attack.discoveryOrder);
