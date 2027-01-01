@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.53
+// @version      1.2.54
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -1037,9 +1037,10 @@ Funktionsbeschreibung (Sollverhalten):
                 : trainStatus.fake
                     ? `<span class="itf-fake-train" title="Fake Train angehängt">${unitIcon(catapultUnit)}<span class="itf-fake-train-label">Fake Train</span></span>`
                     : `<span title="Keine AGs angehängt" class="itf-none">${iconSvg("xmark")}</span>`;
-            const trainIcon =
-                `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : noOption}</span>` +
-                secondTrainIcon;
+            const tabbedTrainIcon = trainStatus.tabbed
+                ? `<span title="Getabbt">${tabbedIcon}</span>`
+                : `<span title="Nicht Getabbt" class="itf-none">${iconSvg("xmark")}</span>`;
+            const trainIcon = tabbedTrainIcon + secondTrainIcon;
             return `<tr>
                 <td>${index + 1}</td>
                 <td>${iconSvg("circle", "itf-dot").replace("<svg ", `<svg style="color:${LEVELS[level].color}" title="${LEVELS[level].name}" `)}</td>
