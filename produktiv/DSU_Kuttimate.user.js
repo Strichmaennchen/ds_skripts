@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.1.0
+// @version      1.2.0
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -13,7 +13,7 @@
 
 
 const SETTINGS_STORAGE_KEY = "dsk-kuttimate-settings-v1"
-const DEFAULT_SETTINGS = { de200: [123, 456, 271] }
+const DEFAULT_SETTINGS = { de200: [123, 456, 789] }
 
 function normalizeMovementType(value) {
     return String(value || '')
@@ -97,6 +97,17 @@ function saveSettings(nextSettings) {
 
 function getIgnoredTribeIDs(worldKey = currentWorldKey) {
     return Array.isArray(settings[worldKey]) ? settings[worldKey] : []
+}
+
+function getWorldStatusText(worldKey = currentWorldKey) {
+    return worldKey && Array.isArray(settings[worldKey])
+        ? `Welt ${worldKey} angewendet`
+        : `Keine Zuordnung für ${worldKey || "diesen Plan"}`
+}
+
+function updateWorldStatus() {
+    const status = document.getElementById("dsk-kuttimate-world-status")
+    if (status) status.textContent = getWorldStatusText()
 }
 
 async function updateIgnoredPlayers() {
@@ -228,6 +239,7 @@ async function main() {
             ["#dsk-kuttimate-settings-wrap", "position: relative;"],
             ["#dsk-kuttimate-settings-button", "display: inline-flex; align-items: center; justify-content: center; padding: 0.35rem;"],
             ["#dsk-kuttimate-settings-button svg", "width: 1.25rem; height: 1.25rem; vertical-align: middle; fill: currentColor;"],
+            ["#dsk-kuttimate-world-status", "white-space: nowrap;"],
             ["#dsk-kuttimate-settings-menu", "position: absolute; top: calc(100% + 0.5rem); left: 0; z-index: 1000; width: min(30rem, calc(100vw - 2rem)); max-height: 70vh; overflow: auto; padding: 1rem; border: 1px solid var(--border, #888); border-radius: 0.5rem; background: var(--surface, #fff); color: var(--text, #222); box-shadow: 0 0.5rem 1.5rem #0004;"],
             ["#dsk-kuttimate-settings-menu[hidden]", "display: none !important;"],
             [".dsk-kuttimate-settings-title", "display: block; margin: 0 0 0.75rem; font-weight: 700;"],
@@ -401,6 +413,7 @@ async function main() {
             saveSettings(nextSettings)
             currentWorldKey = getCurrentWorldKey()
             ignoredTribeIDs = getIgnoredTribeIDs()
+            updateWorldStatus()
             showFeedback("Gespeichert.")
             updateButton.disabled = true
             updateButton.textContent = "Updating..."
@@ -417,6 +430,12 @@ async function main() {
             button.setAttribute("aria-expanded", String(!menu.hidden))
             if (!menu.hidden) renderSettingsRows(rows)
         })
+        document.addEventListener("pointerdown", event => {
+            if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) {
+                menu.hidden = true
+                button.setAttribute("aria-expanded", "false")
+            }
+        })
         wrap.append(button, menu)
         return wrap
     }
@@ -432,14 +451,14 @@ async function main() {
         ensureKuttimateStyles()
 
         let scriptDiv = document.getElementById("dsk-kuttimate-controls")
-        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.1.0") {
+        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.0") {
             scriptDiv?.remove()
             scriptDiv = document.createElement("div")
             scriptDiv.id = "dsk-kuttimate-controls"
             // Reuse DSU's own bulk-row layout and spacing (same as the filter
             // and timezone rows) so the controls sit cleanly on their own row.
             scriptDiv.className = "bulk"
-            scriptDiv.dataset.kuttimateVersion = "1.1.0"
+            scriptDiv.dataset.kuttimateVersion = "1.2.0"
             scriptDiv.setAttribute("role", "group")
             scriptDiv.setAttribute("aria-label", "Kuttimate")
 
@@ -492,8 +511,12 @@ async function main() {
             includeSupportContainer.className = "dsk-kuttimate-support-option"
             includeSupportContainer.append(includeSupportCheckbox, includeSupportLabel)
             const settingsMenu = createSettingsMenu()
+            const worldStatus = document.createElement("span")
+            worldStatus.id = "dsk-kuttimate-world-status"
+            worldStatus.textContent = getWorldStatusText()
             scriptDiv.append(
                 settingsMenu,
+                worldStatus,
                 scriptIcon,
                 document.createTextNode(" "),
                 selectIgnoredButton,
@@ -504,6 +527,7 @@ async function main() {
             )
         }
 
+        updateWorldStatus()
         if (scriptDiv.parentElement !== filterForm.parentElement || scriptDiv.nextElementSibling !== filterForm) {
             filterForm.parentElement.insertBefore(scriptDiv, filterForm)
         }
@@ -541,6 +565,7 @@ async function main() {
                 currentWorldKey = nextWorldKey
                 ignoredTribeIDs = getIgnoredTribeIDs()
                 ignoredPlayers = {}
+                updateWorldStatus()
                 void updateIgnoredPlayers().then(() => manuallyCheckRows(getAttackTable()))
             }
             ensureKuttimateUi()
