@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.49
+// @version      1.2.50
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -158,7 +158,10 @@ Funktionsbeschreibung (Sollverhalten):
             const restored = {
                 ...attack,
                 ...current,
-                baseline: true,
+                // Ein Reload soll vorhandene Panel-Einträge nicht zur Baseline machen.
+                // Das würde sie aus der sichtbaren Liste im Panel ausblenden.
+                // Nur neue Befehle aus der aktuellen Übersicht sind Baseline.
+                baseline: attack.baseline === true,
                 rawCount: attack.rawCount || 1,
                 summaryIds: attack.summaryIds || [String(id)],
                 calculatedAt: attack.calculatedAt || now,
@@ -747,10 +750,10 @@ Funktionsbeschreibung (Sollverhalten):
     }
 
     const unitIcon = unit => `<img src="/graphic/unit/unit_${unit.id}.png" alt="${unit.name}" title="${unit.name}">`;
-    const trashIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="18" height="18" aria-hidden="true"><path d="M212.333714 336.603429h26.587429l55.917714 514.633142a29.513143 29.513143 0 0 0 29.147429 26.477715h376.100571a29.513143 29.513143 0 0 0 29.147429-26.477715l55.954285-514.633142h26.550858A29.586286 29.586286 0 0 0 841.142857 306.834286c0-16.420571-13.165714-29.732571-29.403428-29.732572h-146.980572V176.054857c0-16.457143-13.165714-29.769143-29.403428-29.769143h-246.710858a29.586286 29.586286 0 0 0-29.403428 29.769143v101.12H212.260571A29.586286 29.586286 0 0 0 182.857143 306.944a29.696 29.696 0 0 0 29.476571 29.659429z m205.641143-130.816h187.977143V277.211429h-187.977143V205.787429z m-29.330286 130.816h337.444572l-52.297143 481.609142H350.354286L298.057143 336.603429h90.587428z m5.961143 400.676571l-23.515428-303.213714a29.622857 29.622857 0 0 1 26.989714-31.963429c16.237714-1.316571 30.317714 10.971429 31.597714 27.282286l23.515429 303.213714a29.622857 29.622857 0 0 1-26.989714 31.963429c-0.804571 0.073143-1.536 0.073143-2.340572 0.073143a29.366857 29.366857 0 0 1-29.257143-27.355429z m93.878857-2.304v-303.213714c0-16.457143 13.165714-29.769143 29.403429-29.769143 16.237714 0 29.403429 13.348571 29.403429 29.769143v303.213714c0 16.457143-13.165714 29.769143-29.403429 29.769143a29.586286 29.586286 0 0 1-29.403429-29.769143z m94.134858-2.304l23.515428-303.286857a29.513143 29.513143 0 0 1 31.561143-27.282286 29.622857 29.622857 0 0 1 26.989714 31.963429l-23.515428 303.177143a29.476571 29.476571 0 0 1-29.257143 27.428571c-0.768 0-1.499429 0-2.304-0.109714a29.513143 29.513143 0 0 1-26.989714-31.890286z" fill="#af281d"/></svg>';
-    const addIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-102.4 -102.4 1228.8 1228.8" width="24" height="24" aria-hidden="true"><path d="M144.3 512c0 203.07 164.62 367.7 367.7 367.7S879.7 715.08 879.7 512 715.08 144.3 512 144.3 144.3 308.92 144.3 512z" fill="#00a800"/><path d="M313 472h398v80H313z" fill="#ffffff"/><path d="M472 313h80v398h-80z" fill="#ffffff"/></svg>';
-    const noOption = '<span class="itf-none" title="Keine Möglichkeit">✖</span>';
-    const tabbedIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 1024 1024" aria-label="Getabbt"><path d="M426.86 758.68L192.07 523.89l56.57-56.57 178.22 178.23L791.01 281.4l56.57 56.57-420.72 420.71z" fill="#2e9e2e"/></svg>';
+    const trashIcon = '<i class="fa-solid fa-trash" aria-hidden="true"></i>';
+    const addIcon = '<i class="fa-solid fa-circle-plus" aria-hidden="true"></i>';
+    const noOption = '<span class="itf-none" title="Keine Möglichkeit"><i class="fa-solid fa-xmark" aria-hidden="true"></i></span>';
+    const tabbedIcon = '<i class="fa-solid fa-check itf-check" aria-hidden="true"></i>';
 
     function gameUrl(villageId, query) {
         const sitter = new URLSearchParams(location.search).get("t");
@@ -772,16 +775,13 @@ Funktionsbeschreibung (Sollverhalten):
         .itf-title-actions { display: flex; align-items: center; align-self: stretch; gap: 4px; }
         #itf-panel .itf-reset { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 3px; border: 0; background: transparent !important; color: #d32f2f; position: relative; z-index: 3; pointer-events: auto; }
         #itf-panel .itf-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; line-height: 24px; }
-        #itf-panel .itf-power { width: 28px; height: 14px; min-height: 14px; padding: 0; margin: 0; border: 0; background: transparent !important; cursor: pointer; box-shadow: none; }
-        #itf-panel .itf-power-track { display: block; width: 28px; height: 14px; border: 1px solid #4f4f4f; border-radius: 7px; background: #777; padding: 1px; box-sizing: border-box; }
-        #itf-panel .itf-power-knob { display: block; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: transform .12s ease; }
-        #itf-panel .itf-power.itf-on .itf-power-track { background: #2e9e2e !important; border-color: #145b14 !important; }
-        #itf-panel .itf-power.itf-off .itf-power-track { background: #d32f2f !important; border-color: #7a1818 !important; }
-        .itf-power.itf-on .itf-power-knob { transform: translateX(14px); }
+        #itf-panel .itf-power { width: 24px; height: 24px; min-height: 24px; padding: 0; margin: 0; border: 0; background: transparent !important; cursor: pointer; box-shadow: none; font-size: 20px !important; }
+        #itf-panel .itf-power.itf-on { color: #2e9e2e !important; }
+        #itf-panel .itf-power.itf-off { color: #d32f2f !important; }
         .itf-auto-status { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-        .itf-auto-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #333; }
-        .itf-auto-dot.itf-on { background: #2e9e2e; }
-        .itf-auto-dot.itf-off { background: #d32f2f; }
+        .itf-auto-dot { font-size: 9px; }
+        .itf-auto-dot.itf-on { color: #2e9e2e; }
+        .itf-auto-dot.itf-off { color: #d32f2f; }
         .itf-controls { display: grid; gap: 4px; padding: 5px 8px; }
         .itf-controls-row { display: grid; align-items: center; width: 100%; }
         .itf-controls-row.first-info { grid-template-columns: 25% 75%; column-gap: 0; }
@@ -854,13 +854,18 @@ Funktionsbeschreibung (Sollverhalten):
         #itf-panel .itf-body td:nth-child(8) .itf-delete { display: inline-flex; align-items: center; justify-content: center; margin: 0 auto; }
         .itf-body tbody tr:nth-child(odd) { background: #fff5da; }
         .itf-body tbody tr:nth-child(even) { background: #e3cd94; }
-        .itf-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
+        .itf-dot { font-size: 12px; }
         .itf-options { display: flex; flex-wrap: wrap; gap: 2px; }
         .itf-options a { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px !important; font-size: 10px !important; }
         #itf-panel .itf-options { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
         #itf-panel .itf-options .btn { display: inline-flex; align-items: center; white-space: nowrap; }
         .itf-options img { width: 14px; height: 14px; }
         .itf-none { color: #d32f2f; font-weight: bold; font-size: 14px; }
+        .itf-check { color: #2e9e2e; font-size: 16px; }
+        #itf-panel .itf-reset { font-size: 16px !important; color: #d32f2f !important; }
+        #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { font-size: 16px !important; }
+        #itf-panel .itf-delete, #itf-panel .itf-ignore-remove { color: #af281d !important; }
+        #itf-panel .itf-ignore-add { color: #00a800 !important; }
         #itf-panel .btn, #itf-panel button { height: 24px; margin: 0; padding: 1px 5px; border: 1px solid #9a7437; border-radius: 3px; background: linear-gradient(#fff9e8, #ead6a2) !important; color: #2c1d0b !important; box-shadow: none !important; text-shadow: none !important; font-family: Verdana, Arial, sans-serif !important; font-size: 10px !important; font-weight: normal !important; line-height: 16px; }
         #itf-panel .itf-delete, #itf-panel .itf-ignore-remove, #itf-panel .itf-ignore-add { width: 24px; min-height: 24px; justify-content: center; padding: 0; border: 0; background: transparent !important; }
         .itf-body th:nth-child(8) { font-family: sans-serif; font-size: 16px; font-weight: normal; text-transform: none; }
@@ -872,14 +877,14 @@ Funktionsbeschreibung (Sollverhalten):
     panel.innerHTML = `
         <div class="itf-title">
             <div class="itf-title-left">
-                <button type="button" class="itf-power" title="Tabfinder ein-/ausschalten" aria-label="Tabfinder ein-/ausschalten"><span class="itf-power-track"><span class="itf-power-knob"></span></span></button>
+                <button type="button" class="itf-power" title="Tabfinder ein-/ausschalten" aria-label="Tabfinder ein-/ausschalten"></button>
                 <span class="itf-title-name">Tabfinder /</span>
-                <span class="itf-auto-status"><span class="itf-auto-dot"></span> Auto Fetch</span>
+                <span class="itf-auto-status"><i class="fa-solid fa-circle itf-auto-dot"></i> Auto Fetch</span>
                 <span class="itf-count"></span>
             </div>
             <div class="itf-title-actions">
                 <button type="button" class="itf-reset" title="Tabelle zurücksetzen" aria-label="Tabelle zurücksetzen">
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1920" width="14" height="14" aria-hidden="true"><path d="M960 0v213.333c411.627 0 746.667 334.934 746.667 746.667S1371.627 1706.667 960 1706.667 213.333 1371.733 213.333 960c0-197.013 78.4-382.507 213.334-520.747v254.08H640V106.667H53.333V320h191.04C88.64 494.08 0 720.96 0 960c0 529.28 430.613 960 960 960s960-430.72 960-960S1489.387 0 960 0" fill="#d32f2f" fill-rule="evenodd"/></svg>
+                    <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
                 </button>
                 <span class="itf-toggle"></span>
             </div>
@@ -929,18 +934,20 @@ Funktionsbeschreibung (Sollverhalten):
     let lastHtml = "";
 
     find(".itf-power").classList.add(settings.active ? "itf-on" : "itf-off");
+    find(".itf-power").innerHTML = settings.active ? '<i class="fa-solid fa-toggle-on" aria-hidden="true"></i>' : '<i class="fa-solid fa-toggle-off" aria-hidden="true"></i>';
     find(".itf-power").setAttribute("aria-pressed", String(settings.active));
     find(".itf-auto-dot").classList.add(settings.refresh > 0 ? "itf-on" : "itf-off");
-    find(".itf-toggle").textContent = settings.collapsed ? "▲" : "▼";
+    find(".itf-toggle").innerHTML = settings.collapsed ? '<i class="fa-solid fa-chevron-down" aria-hidden="true"></i>' : '<i class="fa-solid fa-chevron-up" aria-hidden="true"></i>';
 
     function render() {
         panel.classList.toggle("itf-collapsed", settings.collapsed);
         find(".itf-power").classList.toggle("itf-on", settings.active);
         find(".itf-power").classList.toggle("itf-off", !settings.active);
+        find(".itf-power").innerHTML = settings.active ? '<i class="fa-solid fa-toggle-on" aria-hidden="true"></i>' : '<i class="fa-solid fa-toggle-off" aria-hidden="true"></i>';
         find(".itf-power").setAttribute("aria-pressed", String(settings.active));
         find(".itf-auto-dot").classList.toggle("itf-on", settings.refresh > 0);
         find(".itf-auto-dot").classList.toggle("itf-off", settings.refresh === 0);
-        find(".itf-toggle").textContent = settings.collapsed ? "▲" : "▼";
+        find(".itf-toggle").innerHTML = settings.collapsed ? '<i class="fa-solid fa-chevron-down" aria-hidden="true"></i>' : '<i class="fa-solid fa-chevron-up" aria-hidden="true"></i>';
 
         const seconds = new Map();
         for (const attack of attacks.values()) {
@@ -997,13 +1004,13 @@ Funktionsbeschreibung (Sollverhalten):
                 ? `<span title="AGs angehängt">${unitIcon(UNITS.find(unit => unit.id === "snob") || UNITS[UNITS.length - 1])}</span>`
                 : trainStatus.fake
                     ? `<span class="itf-fake-train" title="Fake Train angehängt">${unitIcon(catapultUnit)}<span class="itf-fake-train-label">Fake Train</span></span>`
-                    : '<span title="Keine AGs angehängt" class="itf-none">✖</span>';
+                    : '<span title="Keine AGs angehängt" class="itf-none"><i class="fa-solid fa-xmark" aria-hidden="true"></i></span>';
             const trainIcon =
-                `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : '<span class="itf-none">✖</span>'}</span>` +
+                `<span title="${trainStatus.tabbed ? "Getabbt" : "Nicht getabbt"}">${trainStatus.tabbed ? tabbedIcon : '<span class="itf-none"><i class="fa-solid fa-xmark" aria-hidden="true"></i></span>'}</span>` +
                 secondTrainIcon;
             return `<tr>
                 <td>${index + 1}</td>
-                <td><span class="itf-dot" style="background:${LEVELS[level].color}" title="${LEVELS[level].name}"></span></td>
+                <td><i class="fa-solid fa-circle itf-dot" style="color:${LEVELS[level].color}" title="${LEVELS[level].name}"></i></td>
                 <td><a href="${escapeHtml(gameUrl(game_data.village.id, `screen=info_village&id=${attack.targetId}`))}" ` +
                 `target="_blank" rel="noopener" title="Ankunft ${formatDateTime(attack.arrival)}">${attack.target.x}|${attack.target.y}</a></td>
                 <td>${unitIcon(UNITS[attack.unit])}</td>
@@ -1095,7 +1102,7 @@ Funktionsbeschreibung (Sollverhalten):
     });
     find(".itf-reset").addEventListener("click", event => {
         event.stopPropagation();
-        attacks = new Map();
+        resetAttackInfo();
         lastHtml = "";
         find(".itf-count").textContent = "(0 Tabs in der Liste)";
         render();
