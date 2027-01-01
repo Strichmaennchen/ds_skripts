@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         DSU: Copy Arrival Time
-// @version      1.0.3
+// @version      1.0.6
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
-// @description  Copys arrival time of command to clipboard on send button click
+// @description  Copies the arrival time of a command when its Ingame link is clicked
 // @author       Strichmännchen
 // @grant        none
 // @run-at       document-end
@@ -13,34 +13,42 @@
 (function () {
     'use strict';
 
-    const copy = async (text) => {
+    const copy = (text) => {
         if (!text) return;
-        try {
-            await navigator.clipboard.writeText(text);
-            return;
-        } catch {}
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.style.position = 'fixed';
         ta.style.left = '-9999px';
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand('copy');
+        const copied = document.execCommand('copy');
         ta.remove();
+        if (!copied && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(text).catch(() => {});
+        }
     };
 
-    const extractHHMMSS = (s) => {
-        const m = (s || '').match(/(\d{2}:\d{2}:\d{2})/);
-        return m ? m[1] : null;
+    const getArrivalColumnIndex = (table) => {
+        const headerRow = table?.querySelector('thead tr') || table?.querySelector('tr');
+        if (!headerRow) return -1;
+        return [...headerRow.cells].findIndex(cell =>
+            cell.textContent.trim().replace(/\s+/g, ' ').toLocaleLowerCase() === 'ankunft'
+        );
     };
 
     document.addEventListener('click', (e) => {
-        const trigger = e.target.closest('a.text-success, i.fa-play-circle, a[href*="screen=place"][href*="target="]');
+        const target = e.target instanceof Element ? e.target : e.target?.parentElement;
+        const trigger = target?.closest('a[href*="screen=place"][href*="target="], a');
         if (!trigger) return;
+        const isIngameLink = trigger.matches('a[href*="screen=place"][href*="target="]') ||
+            trigger.textContent.trim().toLocaleLowerCase() === 'ingame';
+        if (!isIngameLink) return;
         const tr = trigger.closest('tr');
         if (!tr) return;
-        const td = tr.querySelectorAll('td')[8]; // feste Spalte: Ankunftszeit (Index 8)
-        const time = extractHHMMSS(td?.innerText || td?.textContent || '');
-        if (time) copy(time);
+        const arrivalIndex = getArrivalColumnIndex(tr.closest('table'));
+        if (arrivalIndex < 0) return;
+        const arrivalText = tr.cells[arrivalIndex]?.textContent.trim().replace(/\s+/g, ' ') || '';
+        const match = arrivalText.match(/(\d{2}\.\d{2}\.\d{4})\s*(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)/);
+        if (match) copy(`${match[1]} ${match[2]}`);
     }, true);
 })();
