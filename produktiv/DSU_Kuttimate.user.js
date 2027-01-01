@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.2.0
+// @version      1.2.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*

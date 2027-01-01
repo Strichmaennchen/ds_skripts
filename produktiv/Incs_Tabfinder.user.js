@@ -128,6 +128,7 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
             const restored = {
                 ...attack,
                 ...current,
+                baseline: true,
                 rawCount: attack.rawCount || 1,
                 summaryIds: attack.summaryIds || [String(id)],
                 calculatedAt: attack.calculatedAt || now,
@@ -136,6 +137,19 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
                 discoveryOrder: attack.discoveryOrder || ++discoverySequence
             };
             nextAttacks.set(String(id), restored);
+        }
+        for (const [id, attack] of snapshot) {
+            if (nextAttacks.has(String(id)) || attack.arrival < now) continue;
+            nextAttacks.set(String(id), {
+                ...attack,
+                baseline: true,
+                rawCount: 1,
+                summaryIds: [String(id)],
+                calculatedAt: now,
+                calculatedUntil: now + settings.sendWindow * 60 * 1000,
+                travelCache: new Map(),
+                discoveryOrder: ++discoverySequence
+            });
         }
         attacks = nextAttacks;
         lastHtml = "";
@@ -386,6 +400,19 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         const grouped = new Map();
         for (const [id, attack] of snapshot) {
             if (isIgnoredAttack(attack)) continue;
+
+            if (startupAttackIds.has(String(id)) || attack.baseline) {
+                const previous = attacks.get(id);
+                attack.baseline = true;
+                attack.rawCount = previous?.rawCount || 1;
+                attack.summaryIds = previous?.summaryIds || [String(id)];
+                attack.calculatedAt = previous?.calculatedAt || now;
+                attack.calculatedUntil = previous?.calculatedUntil || now + settings.sendWindow * 60 * 1000;
+                attack.travelCache = previous?.travelCache || new Map();
+                attack.discoveryOrder = previous?.discoveryOrder || ++discoverySequence;
+                next.set(id, attack);
+                continue;
+            }
 
             const key = `${attack.targetId}_${attack.arrival}_${attack.originVillageId}`;
             const previous = attacks.get(id);
@@ -877,9 +904,10 @@ Angriffe auf gleiches Ziel, gleiche Ankunftszeit, gleiche Herkunft -> Zusammenfa
         const seconds = new Map();
         for (const attack of attacks.values()) {
             const key = `${attack.targetId}_${Math.floor(attack.arrival / 1000)}`;
-            seconds.set(key, (seconds.get(key) || 0) + 1);
+            seconds.set(key, (seconds.get(key) || 0) + (attack.rawCount || 1));
         }
         const visible = [...attacks.values()]
+            .filter(attack => !attack.baseline)
             .map(attack => ({ attack, level: getLevel(attack, seconds) }))
             .filter(entry => entry.level >= settings.level)
             .sort((a, b) => b.attack.discoveryOrder - a.attack.discoveryOrder);
