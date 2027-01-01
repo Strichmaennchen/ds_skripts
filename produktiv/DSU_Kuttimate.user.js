@@ -5,7 +5,7 @@
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
 // @description  Highlight and select attack planner rows for configured tribes.
-// @author       Knueppel-Kutte
+// @author       Knueppel-Kutte, Strichmaennchen
 // @grant        GM_xmlhttpRequest
 // @connect      api.tw-connect.com
 // @run-at       document-end
@@ -238,7 +238,8 @@ async function main() {
             ["#dsk-kuttimate-controls .dsk-kuttimate-support-option > input", "align-self: center !important; flex: 0 0 auto !important; height: auto !important;"],
             ["#dsk-kuttimate-settings-wrap", "position: relative;"],
             ["#dsk-kuttimate-settings-button", "display: inline-flex; align-items: center; justify-content: center; padding: 0.35rem;"],
-            ["#dsk-kuttimate-settings-button svg", "width: 1.25rem; height: 1.25rem; vertical-align: middle; fill: currentColor;"],
+            ["#dsk-kuttimate-settings-button", "color: #000 !important;"],
+            ["#dsk-kuttimate-settings-button i", "font-size: 1.25rem; color: #000 !important; vertical-align: middle;"],
             ["#dsk-kuttimate-world-status", "white-space: nowrap;"],
             ["#dsk-kuttimate-settings-menu", "position: absolute; top: calc(100% + 0.5rem); left: 0; z-index: 1000; width: min(30rem, calc(100vw - 2rem)); max-height: 70vh; overflow: auto; padding: 1rem; border: 1px solid var(--border, #888); border-radius: 0.5rem; background: var(--surface, #fff); color: var(--text, #222); box-shadow: 0 0.5rem 1.5rem #0004;"],
             ["#dsk-kuttimate-settings-menu[hidden]", "display: none !important;"],
@@ -327,7 +328,7 @@ async function main() {
         button.setAttribute("aria-label", "Kuttimate Einstellungen")
         button.setAttribute("aria-expanded", "false")
         button.title = "Kuttimate Einstellungen"
-        button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="icon" viewBox="0 0 1024 1024" aria-hidden="true"><path d="M827 449.6a66.34 66.34 0 0 0 13-68.84 449.6 449.6 0 0 0-46.75-84.39 63.15 63.15 0 0 0-51.06-24.84 66 66 0 0 0-13.82 1.47 93.71 93.71 0 0 1-20.37 2.23 95.39 95.39 0 0 1-47.17-12.67A91.47 91.47 0 0 1 618 209.37a66.17 66.17 0 0 0-53.19-45.44 403.62 403.62 0 0 0-48.52-2.93 382.6 382.6 0 0 0-47.49 2.93 66.2 66.2 0 0 0-53.2 45.44A94.15 94.15 0 0 1 305.23 273 67.59 67.59 0 0 0 239 296.43a332.35 332.35 0 0 0-48 83.09 66.36 66.36 0 0 0 13 68.85 95.34 95.34 0 0 1 0 127.27 66.38 66.38 0 0 0-13 68.85 356 356 0 0 0 48 83.09 65.36 65.36 0 0 0 51.16 24.85 66.57 66.57 0 0 0 13.78-1.43 96.57 96.57 0 0 1 20.48-2.21 93.22 93.22 0 0 1 89.89 65.86 66.24 66.24 0 0 0 53.19 45.45 303.34 303.34 0 0 0 48 3.9c15.71 0 32.35-1.25 47.94-2.66a66.25 66.25 0 0 0 53.2-45.46 94.21 94.21 0 0 1 110.37-63.66 60.62 60.62 0 0 0 13.3 1.45A66.73 66.73 0 0 0 792 728.82a329.57 329.57 0 0 0 48-83.1 66.38 66.38 0 0 0-13-68.84 95.35 95.35 0 0 1 0-127.28z"></path><path d="M515.5 512.5m-120.84 0a120.84 120.84 0 1 0 241.68 0 120.84 120.84 0 1 0-241.68 0Z" fill="#FFFFFF"></path></svg>'
+        button.innerHTML = '<i class="fa-solid fa-gear" aria-hidden="true"></i>'
 
         const menu = document.createElement("div")
         menu.id = "dsk-kuttimate-settings-menu"

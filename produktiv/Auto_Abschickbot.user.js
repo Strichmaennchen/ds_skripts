@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto: Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.26
+// @version      1.0.30
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -488,9 +488,11 @@
 		};
 
 		const style = document.createElement('style');
+		const styleNonce = document.querySelector('script[nonce]')?.nonce;
+		if (styleNonce) style.nonce = styleNonce;
 		style.textContent = `
 			#auto-abschickbot-panel {
-				position: fixed; left: 16px; top: 50%; transform: translateY(-50%); z-index: 99999;
+				position: fixed; left: 16px; top: 76px; transform: none; z-index: 99999;
 				width: min(350px, calc(100vw - 32px)); padding: 14px; box-sizing: border-box;
 				background: #f7f8f6; border: 1px solid #d6ddd4; border-radius: 12px;
 				box-shadow: 0 8px 28px #17251d30; color: #202a23; font: 13px Verdana, sans-serif;
@@ -506,6 +508,8 @@
 			#auto-abschickbot-panel .status-badge[data-running="true"] .status-dot { background: #178044; }
 			#auto-abschickbot-toggle { position: relative; display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border: 0; border-radius: 9px; background: #e7ece7; color: #304337; cursor: pointer; }
 			#auto-abschickbot-toggle:hover { background: #dce5dc; }
+			#auto-abschickbot-toggle > i { display: grid; place-items: center; width: 20px; height: 20px; font-size: 0; }
+			#auto-abschickbot-toggle > i > svg { display: block; width: 20px; height: 20px; fill: currentColor; }
 			#auto-abschickbot-toggle::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border: 2px solid #f7f8f6; border-radius: 50%; background: #68756c; }
 			#auto-abschickbot-toggle[data-running="true"]::after { background: #178044; }
 			#auto-abschickbot-body { margin-top: 12px; }
@@ -544,7 +548,7 @@
 		panel.id = 'auto-abschickbot-panel';
 		panel.innerHTML = `
 			<header class="header">
-				<button id="auto-abschickbot-toggle" type="button" aria-label="Abschickbot minimieren" title="Abschickbot minimieren"><i class="fas fa-chevron-left"></i></button>
+				<button id="auto-abschickbot-toggle" type="button" aria-label="Abschickbot minimieren" title="Abschickbot minimieren"><i class="fa-solid fa-paper-plane" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"></path></svg></i></button>
 				<div class="heading"><span class="eyebrow">DS Ultimate</span><h3>Abschickbot</h3></div>
 				<span id="auto-abschickbot-badge" class="status-badge" data-running="false"><span class="status-dot"></span><span id="auto-abschickbot-state">Gestoppt</span></span>
 			</header>
@@ -598,7 +602,6 @@
 		conditionSelect.value = settings.sendCondition;
 		try { collapsed = localStorage.getItem('auto-abschickbot:collapsed') === 'true'; } catch {}
 		panel.classList.toggle('is-collapsed', collapsed);
-		toggleButton.querySelector('i').className = collapsed ? 'fas fa-paper-plane' : 'fas fa-chevron-left';
 		toggleButton.title = collapsed ? 'Abschickbot öffnen' : 'Abschickbot minimieren';
 		toggleButton.setAttribute('aria-label', toggleButton.title);
 
@@ -1151,7 +1154,6 @@
 		toggleButton.addEventListener('click', () => {
 			collapsed = !collapsed;
 			panel.classList.toggle('is-collapsed', collapsed);
-			toggleButton.querySelector('i').className = collapsed ? 'fas fa-paper-plane' : 'fas fa-chevron-left';
 			toggleButton.title = collapsed ? 'Abschickbot öffnen' : 'Abschickbot minimieren';
 			toggleButton.setAttribute('aria-label', toggleButton.title);
 			try { localStorage.setItem('auto-abschickbot:collapsed', String(collapsed)); } catch {}
