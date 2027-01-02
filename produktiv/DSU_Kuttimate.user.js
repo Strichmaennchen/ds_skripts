@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.2.9
+// @version      1.3.1
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -265,6 +265,11 @@ async function main() {
             ["#dsk-kuttimate-controls .dsk-kuttimate-support-option > input", "align-self: center !important; flex: 0 0 auto !important; height: auto !important;"],
             ["#dsk-kuttimate-settings-wrap", "position: relative; display: inline-flex; align-items: center; justify-content: center; align-self: center;"],
             ["#dsk-kuttimate-controls", "align-items: center;"],
+            ["#dsk-kuttimate-controls button", "cursor: pointer !important;"],
+            ["#dsk-kuttimate-controls button *", "cursor: pointer !important;"],
+            ["#dsk-kuttimate-controls input[type='checkbox']", "cursor: pointer !important;"],
+            ["#dsk-kuttimate-controls input[type='text']", "cursor: text !important;"],
+            ["#dsk-kuttimate-controls label", "cursor: default !important;"],
             ["#dsk-kuttimate-settings-button", "display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; min-width: 2.25rem; padding: 0.45rem; line-height: 1; color: #000 !important;"],
             ["#dsk-kuttimate-settings-button svg", "display: block; width: 1.25rem; height: 1.25rem; fill: currentColor;"],
             ["#dsk-kuttimate-world-status", "white-space: nowrap;"],
@@ -479,14 +484,14 @@ async function main() {
         ensureKuttimateStyles()
 
         let scriptDiv = document.getElementById("dsk-kuttimate-controls")
-        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.9") {
+        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.3.1") {
             scriptDiv?.remove()
             scriptDiv = document.createElement("div")
             scriptDiv.id = "dsk-kuttimate-controls"
             // Reuse DSU's own bulk-row layout and spacing (same as the filter
             // and timezone rows) so the controls sit cleanly on their own row.
             scriptDiv.className = "bulk"
-            scriptDiv.dataset.kuttimateVersion = "1.2.9"
+            scriptDiv.dataset.kuttimateVersion = "1.3.1"
             scriptDiv.setAttribute("role", "group")
             scriptDiv.setAttribute("aria-label", "Kuttimate")
 
@@ -559,9 +564,13 @@ async function main() {
         const alarmRow = document.querySelector(".ap-alarm")
         const alarmCard = alarmRow?.closest(".card")
         if (alarmCard && alarmRow) {
-            alarmCard.insertBefore(scriptDiv, alarmRow)
+            if (scriptDiv.parentElement !== alarmCard || scriptDiv.nextElementSibling !== alarmRow) {
+                alarmCard.insertBefore(scriptDiv, alarmRow)
+            }
         } else if (filterForm?.parentElement) {
-            filterForm.parentElement.insertBefore(scriptDiv, filterForm)
+            if (scriptDiv.parentElement !== filterForm.parentElement || scriptDiv.nextElementSibling !== filterForm) {
+                filterForm.parentElement.insertBefore(scriptDiv, filterForm)
+            }
         }
 
         manuallyCheckRows(currentTable)
