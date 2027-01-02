@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.2.2
+// @version      1.2.4
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -238,10 +238,10 @@ async function main() {
             [".dsk-kuttimate-support-option", "display: inline-flex !important; align-items: center; gap: 5px;"],
             ["#dsk-kuttimate-controls .dsk-kuttimate-support-option > label", "display: inline !important; margin: 0 !important;"],
             ["#dsk-kuttimate-controls .dsk-kuttimate-support-option > input", "align-self: center !important; flex: 0 0 auto !important; height: auto !important;"],
-            ["#dsk-kuttimate-settings-wrap", "position: relative;"],
-            ["#dsk-kuttimate-settings-button", "display: inline-flex; align-items: center; justify-content: center; padding: 0.35rem;"],
-            ["#dsk-kuttimate-settings-button", "color: #000 !important;"],
-            ["#dsk-kuttimate-settings-button i", "font-size: 1.25rem; color: #000 !important; vertical-align: middle;"],
+            ["#dsk-kuttimate-settings-wrap", "position: relative; display: inline-flex; align-items: center; justify-content: center; align-self: center;"],
+            ["#dsk-kuttimate-controls", "align-items: center;"],
+            ["#dsk-kuttimate-settings-button", "display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; min-width: 2.25rem; padding: 0.45rem; line-height: 1; color: #000 !important;"],
+            ["#dsk-kuttimate-settings-button svg", "display: block; width: 1.25rem; height: 1.25rem; fill: currentColor;"],
             ["#dsk-kuttimate-world-status", "white-space: nowrap;"],
             ["#dsk-kuttimate-settings-menu", "position: absolute; top: calc(100% + 0.5rem); left: 0; z-index: 1000; width: min(30rem, calc(100vw - 2rem)); max-height: 70vh; overflow: auto; padding: 1rem; border: 1px solid var(--border, #888); border-radius: 0.5rem; background: var(--surface, #fff); color: var(--text, #222); box-shadow: 0 0.5rem 1.5rem #0004;"],
             ["#dsk-kuttimate-settings-menu[hidden]", "display: none !important;"],
@@ -330,7 +330,7 @@ async function main() {
         button.setAttribute("aria-label", "Kuttimate Einstellungen")
         button.setAttribute("aria-expanded", "false")
         button.title = "Kuttimate Einstellungen"
-        button.innerHTML = '<i class="fa-solid fa-gear" aria-hidden="true"></i>'
+        button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" aria-hidden="true"><path d="M259.1 73.5C262.1 58.7 275.2 48 290.4 48L350.2 48C365.4 48 378.5 58.7 381.5 73.5L396 143.5C410.1 149.5 423.3 157.2 435.3 166.3L503.1 143.8C517.5 139 533.3 145 540.9 158.2L570.8 210C578.4 223.2 575.7 239.8 564.3 249.9L511 297.3C511.9 304.7 512.3 312.3 512.3 320C512.3 327.7 511.8 335.3 511 342.7L564.4 390.2C575.8 400.3 578.4 417 570.9 430.1L541 481.9C533.4 495 517.6 501.1 503.2 496.3L435.4 473.8C423.3 482.9 410.1 490.5 396.1 496.6L381.7 566.5C378.6 581.4 365.5 592 350.4 592L290.6 592C275.4 592 262.3 581.3 259.3 566.5L244.9 496.6C230.8 490.6 217.7 482.9 205.6 473.8L137.5 496.3C123.1 501.1 107.3 495.1 99.7 481.9L69.8 430.1C62.2 416.9 64.9 400.3 76.3 390.2L129.7 342.7C128.8 335.3 128.4 327.7 128.4 320C128.4 312.3 128.9 304.7 129.7 297.3L76.3 249.8C64.9 239.7 62.3 223 69.8 209.9L99.7 158.1C107.3 144.9 123.1 138.9 137.5 143.7L205.3 166.2C217.4 157.1 230.6 149.5 244.6 143.4L259.1 73.5zM320.3 400C364.5 399.8 400.2 363.9 400 319.7C399.8 275.5 363.9 239.8 319.7 240C275.5 240.2 239.8 276.1 240 320.3C240.2 364.5 276.1 400.2 320.3 400z"/></svg>'
 
         const menu = document.createElement("div")
         menu.id = "dsk-kuttimate-settings-menu"
@@ -454,14 +454,14 @@ async function main() {
         ensureKuttimateStyles()
 
         let scriptDiv = document.getElementById("dsk-kuttimate-controls")
-        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.2") {
+        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.4") {
             scriptDiv?.remove()
             scriptDiv = document.createElement("div")
             scriptDiv.id = "dsk-kuttimate-controls"
             // Reuse DSU's own bulk-row layout and spacing (same as the filter
             // and timezone rows) so the controls sit cleanly on their own row.
             scriptDiv.className = "bulk"
-            scriptDiv.dataset.kuttimateVersion = "1.2.2"
+            scriptDiv.dataset.kuttimateVersion = "1.2.4"
             scriptDiv.setAttribute("role", "group")
             scriptDiv.setAttribute("aria-label", "Kuttimate")
 
@@ -531,7 +531,11 @@ async function main() {
         }
 
         updateWorldStatus()
-        if (scriptDiv.parentElement !== filterForm.parentElement || scriptDiv.nextElementSibling !== filterForm) {
+        const alarmRow = document.querySelector(".ap-alarm")
+        const alarmCard = alarmRow?.closest(".card")
+        if (alarmCard && alarmRow) {
+            alarmCard.insertBefore(scriptDiv, alarmRow)
+        } else if (filterForm?.parentElement) {
             filterForm.parentElement.insertBefore(scriptDiv, filterForm)
         }
 
