@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.2.1
+// @version      1.2.2
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -182,8 +182,10 @@ function markIgnoredRows(rows) {
 }
 
 function isRowIgnored(row) {
-    const typeLabel = row.querySelector(".ap-c-type .tag")?.textContent.trim()
-        || row.querySelector(".ap-c-type")?.textContent.trim()
+    const typeCell = row.querySelector(".ap-c-type")
+    const typeLabel = typeCell?.querySelector(".ap-name")?.textContent.trim()
+        || typeCell?.querySelector("[title]")?.getAttribute("title")?.trim()
+        || typeCell?.textContent.trim()
         || [...row.querySelectorAll("img[data-content]")].map(img => img.dataset.content).join(" ")
     const isRelevantMovement = includeSupports
         ? isAttackMovement(typeLabel) || isSupportMovement(typeLabel)
@@ -452,14 +454,14 @@ async function main() {
         ensureKuttimateStyles()
 
         let scriptDiv = document.getElementById("dsk-kuttimate-controls")
-        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.0") {
+        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.2") {
             scriptDiv?.remove()
             scriptDiv = document.createElement("div")
             scriptDiv.id = "dsk-kuttimate-controls"
             // Reuse DSU's own bulk-row layout and spacing (same as the filter
             // and timezone rows) so the controls sit cleanly on their own row.
             scriptDiv.className = "bulk"
-            scriptDiv.dataset.kuttimateVersion = "1.2.0"
+            scriptDiv.dataset.kuttimateVersion = "1.2.2"
             scriptDiv.setAttribute("role", "group")
             scriptDiv.setAttribute("aria-label", "Kuttimate")
 

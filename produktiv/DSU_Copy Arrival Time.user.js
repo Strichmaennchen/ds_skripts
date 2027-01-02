@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Copy Arrival Time
-// @version      1.0.6
+// @version      1.0.7
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Copy%20Arrival%20Time.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -31,9 +31,10 @@
     const getArrivalColumnIndex = (table) => {
         const headerRow = table?.querySelector('thead tr') || table?.querySelector('tr');
         if (!headerRow) return -1;
-        return [...headerRow.cells].findIndex(cell =>
-            cell.textContent.trim().replace(/\s+/g, ' ').toLocaleLowerCase() === 'ankunft'
-        );
+        return [...headerRow.cells].findIndex(cell => {
+            const title = cell.textContent.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+            return title === 'ankunft' || title.startsWith('ankunftszeit');
+        });
     };
 
     document.addEventListener('click', (e) => {

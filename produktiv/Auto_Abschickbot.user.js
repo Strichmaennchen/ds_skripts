@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto: Abschickbot
 // @namespace    auto-abschickbot
-// @version      1.0.30
+// @version      1.0.31
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Auto_Abschickbot.user.js
 // @description  Plant DSU-Befehle und löst die finale Spielbestätigung automatisch aus.
@@ -687,13 +687,19 @@
 		};
 
 		const getRowIdentity = row => {
-			const anchor = row.querySelector('td.actions a[href*="game.php"], a[href*="game.php"]');
+			if (!row || !row.matches('tr[data-id], tr[data-edit]')) {
+				const fallbackAnchor = row?.querySelector('a[href*="game.php"]');
+				if (!fallbackAnchor) return null;
+			}
+			const anchor = row.querySelector('td.ap-c-los a[href*="game.php"], td.actions a[href*="game.php"], a[href*="game.php"]');
 			const icon = anchor?.querySelector('i');
-			const id = row.dataset.id || row.querySelector('[data-edit]')?.getAttribute('data-edit') ||
+			const id = row.dataset.id || row.querySelector('[data-edit], [data-del]')?.getAttribute('data-edit') ||
+				row.querySelector('[data-edit], [data-del]')?.getAttribute('data-del') ||
 				(row.querySelector('[onclick*="edit("]')?.getAttribute('onclick') || '').match(/edit\s*\(\s*['"]?(\d+)/)?.[1];
-			const dsuId = (icon?.getAttribute('onclick') || anchor?.getAttribute('onclick') || '').match(/sendattack\s*\(\s*['"]?(\d+)/)?.[1] || null;
+			const dsuId = (icon?.getAttribute('onclick') || anchor?.getAttribute('onclick') || '').match(/sendattack\s*\(\s*['"]?(\d+)/)?.[1] ||
+				(anchor?.id || '').match(/(?:ingame|sendattack)[-](\d+)$/)?.[1] || null;
 			if (!id && !dsuId && !anchor) return null;
-			const idKey = id || anchor?.href || dsuId;
+			const idKey = id || dsuId || anchor?.href;
 			const attackId = id || dsuId;
 			return { idKey, attackId, dsuId, anchor, icon };
 		};
@@ -701,11 +707,16 @@
 		const readCommand = row => {
 			const identity = getRowIdentity(row);
 			const { anchor, icon } = identity || {};
-			const typeCell = row.cells[1];
-			const type = (typeCell?.querySelector('[data-content]')?.getAttribute('data-content') || typeCell?.innerText || '').trim();
-			const buildingTarget = getBuildingTarget(typeCell) || (isCatapultCell(row.cells[4]) ? getBuildingTarget(row.cells[1]) : null);
+			const typeCell = row.querySelector('.ap-c-type') || row.cells[6] || row.cells[1];
+			const type = (typeCell?.querySelector('[data-content]')?.getAttribute('data-content') ||
+				typeCell?.querySelector('.ap-name')?.textContent ||
+				typeCell?.querySelector('[title]')?.getAttribute('title') ||
+				typeCell?.innerText || '').trim();
+			const unitCell = row.querySelector('.ap-c-unit') || row.cells[5];
+			const buildingTarget = getBuildingTarget(typeCell) || (isCatapultCell(unitCell) ? getBuildingTarget(typeCell) : null);
 			const action = buildingTarget ? 'inc' : getActionForType(type);
-			const sendTimeText = row.cells[5]?.innerText || '';
+			const sendCell = row.querySelector('td[data-l="Abschicken"]') || row.cells[7] || row.cells[5];
+			const sendTimeText = sendCell?.innerText || '';
 			const sendAt = parseSendTime(sendTimeText);
 			const sendWallTime = parsePlanWallTime(sendTimeText);
 			if (!anchor || (icon && !(icon.classList.contains('fa-play-circle') || icon.classList.contains('fa-redo'))) || !Number.isFinite(sendAt) || !Number.isFinite(sendWallTime)) return null;
@@ -724,7 +735,7 @@
 				headerRow.appendChild(header);
 			}
 
-			for (const row of table?.querySelectorAll('tbody tr') || []) {
+			for (const row of table?.querySelectorAll('tbody tr[data-id], tbody tr[data-edit]') || []) {
 				if (row.querySelector('.dataTables_empty')) continue;
 				const identity = getRowIdentity(row);
 				if (!identity) continue;
@@ -841,7 +852,7 @@
 
 		const notifyDsuSendButton = command => {
 			const row = getRows().find(candidate => readCommand(candidate)?.idKey === command.idKey);
-			const anchor = row?.querySelector('td.actions a[href*="game.php"], a[href*="game.php"]');
+			const anchor = row?.querySelector('td.ap-c-los a[href*="game.php"], td.actions a[href*="game.php"], a[href*="game.php"]');
 			if (anchor) {
 				const preventDuplicateNavigation = event => {
 					if (anchor.contains(event.target)) event.preventDefault();
@@ -1104,8 +1115,8 @@
 		document.addEventListener('click', event => {
 			if (notifyingDsu || !event.isTrusted) return;
 			const anchor = event.target.closest?.('a[href*="game.php"]');
-			const row = anchor?.closest('#ap-table tbody tr');
-			if (!row || !anchor.closest('td.actions')) return;
+			const row = anchor?.closest('#ap-table tbody tr[data-id], #ap-table tbody tr[data-edit]');
+			if (!row || !anchor.closest('td.ap-c-los, td.actions')) return;
 			const identity = getRowIdentity(row);
 			if (!identity || identity.anchor !== anchor || (identity.icon &&
 				!(identity.icon.classList.contains('fa-play-circle') || identity.icon.classList.contains('fa-redo')))) return;
