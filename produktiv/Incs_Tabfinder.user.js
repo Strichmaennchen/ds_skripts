@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Incs: Tabfinder
 // @namespace    strichmaennchen.tampermonkey.incs-tabfinder
-// @version      1.2.54
+// @version      1.2.56
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/Incs_Tabfinder.user.js
 // @description  Sidepanel mit Tab-Möglichkeiten aus eigenen und Stammesdörfern für eingehende Angriffe.
@@ -154,14 +154,15 @@ Funktionsbeschreibung (Sollverhalten):
         const nextAttacks = new Map();
         for (const [id, attack] of attacks) {
             const current = snapshot.get(id);
-            if (!current || current.arrival < now) continue;
+            if (attack.arrival < now || isIgnoredAttack(attack)) continue;
             const restored = {
                 ...attack,
-                ...current,
+                ...(current ? current : {}),
                 // Ein Reload soll vorhandene Panel-Einträge nicht zur Baseline machen.
                 // Das würde sie aus der sichtbaren Liste im Panel ausblenden.
                 // Nur neue Befehle aus der aktuellen Übersicht sind Baseline.
                 baseline: attack.baseline === true,
+                persistent: true,
                 rawCount: attack.rawCount || 1,
                 summaryIds: attack.summaryIds || [String(id)],
                 calculatedAt: attack.calculatedAt || now,
@@ -176,6 +177,7 @@ Funktionsbeschreibung (Sollverhalten):
             nextAttacks.set(String(id), {
                 ...attack,
                 baseline: true,
+                persistent: false,
                 rawCount: 1,
                 summaryIds: [String(id)],
                 calculatedAt: now,
@@ -449,6 +451,7 @@ Funktionsbeschreibung (Sollverhalten):
             if (startupAttackIds.has(String(id)) || attack.baseline) {
                 const previous = attacks.get(id);
                 attack.baseline = true;
+                attack.persistent = false;
                 attack.rawCount = previous?.rawCount || 1;
                 attack.summaryIds = previous?.summaryIds || [String(id)];
                 attack.calculatedAt = previous?.calculatedAt || now;
@@ -463,6 +466,7 @@ Funktionsbeschreibung (Sollverhalten):
             const previous = attacks.get(id);
             const existing = grouped.get(key);
             if (existing) {
+                existing.persistent = true;
                 if (!existing.summaryIds.includes(String(id))) {
                     existing.rawCount = (existing.rawCount || 1) + 1;
                     existing.summaryIds.push(String(id));
@@ -477,6 +481,7 @@ Funktionsbeschreibung (Sollverhalten):
                 continue;
             }
 
+            attack.persistent = true;
             attack.rawCount = previous?.rawCount || 1;
             attack.summaryIds = previous?.summaryIds || [String(id)];
             attack.calculatedAt = previous?.calculatedAt || now;
@@ -1070,7 +1075,7 @@ Funktionsbeschreibung (Sollverhalten):
         console.log("[Incs Tabfinder] Berechnung gestartet.");
         const now = serverNow();
         for (const [id, attack] of attacks) {
-            if (attack.arrival < now || now >= (attack.calculatedUntil || attack.arrival)) {
+            if (attack.arrival < now) {
                 attacks.delete(id);
                 if (attack.arrival < now) lastSync.arrived++;
             } else if (isIgnoredAttack(attack)) {
