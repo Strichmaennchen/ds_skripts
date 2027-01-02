@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         DSU: Kuttimate
-// @version      1.2.4
+// @version      1.2.9
 // @downloadURL  https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @updateURL    https://github.com/Strichmaennchen/ds_skripts/raw/refs/heads/main/produktiv/DSU_Kuttimate.user.js
 // @match        https://ds-ultimate.de/tools/attackPlanner/*
@@ -164,8 +164,31 @@ function markIgnoredRows(rows) {
     rows.forEach(row => {
         const ignored = isRowIgnored(row)
         row.classList.toggle("dsk-kuttimate-ignored", ignored)
+        row.dataset.dskKuttimateIgnored = String(ignored)
+        for (const cell of row.cells) {
+            if (ignored) {
+                cell.style.setProperty("background-color", "#969696", "important")
+                cell.style.setProperty("background-image", "none", "important")
+                cell.style.setProperty("box-shadow", "none", "important")
+                cell.style.setProperty("color", "#202020", "important")
+            } else if (row.dataset.dskKuttimateOwned === "true") {
+                cell.style.removeProperty("background-color")
+                cell.style.removeProperty("background-image")
+                cell.style.removeProperty("box-shadow")
+                cell.style.removeProperty("color")
+            }
+        }
         if (ignored) {
+            row.style.setProperty("background-color", "#969696", "important")
+            row.style.setProperty("background-image", "none", "important")
+            row.dataset.dskKuttimateOwned = "true"
             _ignoredLeastOneRow = true
+        } else {
+            if (row.dataset.dskKuttimateOwned === "true") {
+                row.style.removeProperty("background-color")
+                row.style.removeProperty("background-image")
+            }
+            delete row.dataset.dskKuttimateOwned
         }
     })
 
@@ -234,7 +257,9 @@ async function main() {
 
     function ensureKuttimateStyles() {
         const rules = [
-            [".dsk-kuttimate-ignored > td", "background-color: rgba(244, 0, 0, 0.25) !important;"],
+            ["#ap-table tbody tr.dsk-kuttimate-ignored", "background-color: #969696 !important; background-image: none !important; box-shadow: none !important; color: #202020 !important;"],
+            ["#ap-table tbody tr.dsk-kuttimate-ignored > td", "background-color: #969696 !important; background-image: none !important; box-shadow: none !important; color: #202020 !important;"],
+            ["#ap-table tbody tr.dsk-kuttimate-ignored > td *", "color: #202020 !important;"],
             [".dsk-kuttimate-support-option", "display: inline-flex !important; align-items: center; gap: 5px;"],
             ["#dsk-kuttimate-controls .dsk-kuttimate-support-option > label", "display: inline !important; margin: 0 !important;"],
             ["#dsk-kuttimate-controls .dsk-kuttimate-support-option > input", "align-self: center !important; flex: 0 0 auto !important; height: auto !important;"],
@@ -454,14 +479,14 @@ async function main() {
         ensureKuttimateStyles()
 
         let scriptDiv = document.getElementById("dsk-kuttimate-controls")
-        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.4") {
+        if (!scriptDiv || scriptDiv.dataset.kuttimateVersion !== "1.2.9") {
             scriptDiv?.remove()
             scriptDiv = document.createElement("div")
             scriptDiv.id = "dsk-kuttimate-controls"
             // Reuse DSU's own bulk-row layout and spacing (same as the filter
             // and timezone rows) so the controls sit cleanly on their own row.
             scriptDiv.className = "bulk"
-            scriptDiv.dataset.kuttimateVersion = "1.2.4"
+            scriptDiv.dataset.kuttimateVersion = "1.2.9"
             scriptDiv.setAttribute("role", "group")
             scriptDiv.setAttribute("aria-label", "Kuttimate")
 
